@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{% block title %}航次报价估算器{% endblock %}</title>
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 {# 反馈 #14.4：Tailwind 改本地优先（离线/慢网也能渲染），CDN 同步兜底 #}
@@ -24,9 +24,122 @@
 <style>
   /* 财务数字等宽对齐（反馈 #13） */
   body { font-variant-numeric: tabular-nums; }
+
+  /* ============ 图标：统一 24 网格 / 2px 描边，跟着文字色走 ============ */
+  .ico { width: 1.125rem; height: 1.125rem; flex: none; vertical-align: -0.125em;
+         fill: none; stroke: currentColor; stroke-width: 2;
+         stroke-linecap: round; stroke-linejoin: round; }
+  .ico-sm { width: 1rem; height: 1rem; }
+  /* 折叠段的箭头由 CSS 转向，不再用两套字形 */
+  details[open] > summary .sec-arrow { transform: rotate(90deg); }
+
+  /* ============ 触摸设备：目标 ≥44px，输入 16px，不靠 hover ============
+     用 pointer 而不是屏宽判断 —— 带触摸屏的笔记本同样受益。 */
+  @media (pointer: coarse) {
+    /* <a class="btn-ghost"> 是行内元素，行内盒不吃 min-height ——
+       必须转成 inline-flex，否则触摸目标根本撑不起来 */
+    .btn, .btn-primary, .btn-ghost, .btn-danger {
+      display: inline-flex; align-items: center; justify-content: center;
+      gap: .375rem; min-height: 44px;
+    }
+    .btn-sm { min-height: 44px; padding-left: .625rem; padding-right: .625rem; }
+    /* 页签这类裸按钮不走 .btn，单独给高度 */
+    .tab-btn { min-height: 44px; display: inline-flex; align-items: center; }
+    /* iOS 聚焦时不再把页面放大 */
+    .input, select.input, textarea.input { font-size: 16px; }
+    /* 悬停才现形的操作按钮，在触摸下必须一直看得见 */
+    .group .reveal { opacity: 1; }
+    /* 复选框/单选框的点击区放大 */
+    input[type="checkbox"], input[type="radio"] { width: 1.125rem; height: 1.125rem; }
+  }
+
+  /* ============ 窄屏：右栏变浮层，左栏让位给底部标签栏 ============ */
+  #scrim { position: fixed; inset: 0; z-index: 30; background: rgba(15,23,42,.45);
+           opacity: 0; pointer-events: none; transition: opacity .18s ease-out; }
+  body.drawer-open #scrim { opacity: 1; pointer-events: auto; }
+
+  #right-panel.is-overlay {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 40;
+    width: min(23rem, 92vw) !important; overflow: auto !important;
+    box-shadow: -12px 0 32px -12px rgba(15,23,42,.28);
+    transform: translateX(100%); visibility: hidden;
+    transition: transform .22s cubic-bezier(.22,1,.36,1), visibility 0s linear .22s;
+  }
+  body.drawer-open #right-panel.is-overlay {
+    transform: translateX(0); visibility: visible;
+    transition: transform .22s cubic-bezier(.22,1,.36,1), visibility 0s;
+  }
+  /* 抽屉打开时锁住背景滚动，否则手指滑动会带着正文一起走 */
+  body.drawer-open { overflow: hidden; }
+
+  #bottom-nav { display: none; }
+
+  /* ============ 宽表格摊成卡片 ============
+     10 列的内联编辑表在窄屏只能横向拖着填，等于没法用。
+     每行摊成一张卡，字段竖排、标签在左 —— 录入才成立。
+     阈值取 1023px：平板竖屏扣掉侧栏后也剩不下几列的宽度。 */
+  @media (max-width: 1023px) {
+    .stack-table thead { display: none; }
+    .stack-table, .stack-table tbody, .stack-table tr, .stack-table td { display: block; }
+    .stack-table { width: 100%; }
+    .stack-table tr {
+      border: 1px solid rgb(229 231 235); border-radius: .5rem;
+      background: #fff; padding: .375rem .75rem .625rem; margin-bottom: .625rem;
+    }
+    .stack-table tr.bg-gray-50 { background: rgb(249 250 251); }
+    .stack-table td {
+      display: grid; grid-template-columns: 7.5rem minmax(0, 1fr);
+      align-items: center; gap: .625rem;
+      border: 0; padding: .3125rem 0;
+    }
+    .stack-table td::before {
+      content: attr(data-label);
+      font-size: .75rem; color: rgb(75 85 99);
+    }
+    /* 状态、操作这类没有标签的单元格占满一行 */
+    .stack-table td:not([data-label]) { display: flex; gap: .5rem; align-items: center; }
+    .stack-table td:not([data-label])::before { content: none; }
+    .stack-table td[colspan] { display: block; }
+    /* 状态徽标别被拉成一整条（chip-* 是 @apply 组合出来的类名，
+       DOM 上并不存在 .chip，得逐个点名） */
+    .stack-table td .chip-ok, .stack-table td .chip-warn, .stack-table td .chip-bad,
+    .stack-table td .chip-ai, .stack-table td .chip-gray { justify-self: start; }
+    .stack-table .td { padding-top: .3125rem; padding-bottom: .3125rem; }
+    /* 桌面上写死的输入框宽度，摊成卡片后一律撑满 */
+    .stack-table td input, .stack-table td select { width: 100% !important; }
+  }
+
+  @media (max-width: 767px) {
+    #app-shell { display: block; height: auto; overflow: visible; }
+    #left-nav { display: none; }
+    .app-main { height: auto; }
+    .app-header { position: sticky; top: 0; z-index: 20; }
+    main.app-content { overflow: visible; padding: .75rem;
+      padding-bottom: calc(4.25rem + env(safe-area-inset-bottom)); }
+
+    #bottom-nav {
+      display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 35;
+      background: rgba(255,255,255,.94); backdrop-filter: saturate(180%) blur(8px);
+      border-top: 1px solid rgb(229 231 235);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    #bottom-nav a, #bottom-nav button {
+      flex: 1 1 0; min-width: 0; min-height: 3.5rem;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: .1875rem; font-size: .6875rem; font-weight: 500;
+      color: rgb(107 114 128); -webkit-tap-highlight-color: transparent;
+    }
+    #bottom-nav .tab-active { color: rgb(37 99 235); }
+    #bottom-nav .ico { width: 1.375rem; height: 1.375rem; }
+
+    /* 弹框在窄屏贴着边，别留 24px 的无用内边距 */
+    #modal-overlay { padding: .75rem; }
+    #modal-overlay > div { max-height: 88vh; }
+  }
+
   /* 打印报价单：隐藏导航/右栏/按钮，只留主区 */
   @media print {
-    #left-nav, #right-panel, header, #modal-overlay { display: none !important; }
+    #left-nav, #right-panel, header, #modal-overlay, #bottom-nav, #scrim { display: none !important; }
     .flex.h-screen { display: block !important; height: auto !important; overflow: visible !important; }
     main { overflow: visible !important; padding: 0 !important; }
     body { background: #fff !important; }
@@ -64,9 +177,9 @@
 <body class="bg-gray-50 text-gray-800">
 
 {% if user %}
-<div class="flex h-screen overflow-hidden">
+<div id="app-shell" class="flex h-screen overflow-hidden">
 
-  <!-- ================= 左侧导航（可折叠） ================= -->
+  <!-- ================= 左侧导航（可折叠；窄屏隐藏，改走底部标签栏） ================= -->
   <aside id="left-nav"
          class="shrink-0 bg-white border-r border-gray-200 flex flex-col transition-all duration-150"
          style="width:220px">
@@ -76,25 +189,32 @@
       </div>
       <button type="button" onclick="toggleNav()"
               class="shrink-0 w-7 h-7 rounded-md hover:bg-gray-100 text-gray-500"
-              title="折叠/展开导航" aria-label="折叠或展开左侧导航">☰</button>
+              title="折叠/展开导航" aria-label="折叠或展开左侧导航">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
     </div>
 
     <div class="flex-1 overflow-y-auto p-2 space-y-0.5">
       <a href="/" class="nav-link {% if request.url.path == '/' %}nav-active{% endif %}" title="工作台">
-        <span class="w-5 text-center">◉</span><span class="nav-label">工作台</span>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
+        <span class="nav-label">工作台</span>
       </a>
       <a href="/voyages" class="nav-link {% if request.url.path.startswith('/voyages') %}nav-active{% endif %}" title="航线">
-        <span class="w-5 text-center">⇄</span><span class="nav-label">航线管理</span>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 6H14a4 4 0 0 1 0 8h-4a4 4 0 0 0 0 8h6.5"/></svg>
+        <span class="nav-label">航线管理</span>
       </a>
       <a href="/master" class="nav-link {% if request.url.path.startswith('/master') %}nav-active{% endif %}" title="主数据">
-        <span class="w-5 text-center">▤</span><span class="nav-label">主数据</span>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v13c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-13"/><path d="M4 12c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5"/></svg>
+        <span class="nav-label">主数据</span>
       </a>
       <a href="/feedback" class="nav-link {% if request.url.path.startswith('/feedback') %}nav-active{% endif %}" title="反馈队列">
-        <span class="w-5 text-center">✉</span><span class="nav-label">反馈队列</span>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14.5a2.5 2.5 0 0 1-2.5 2.5H7.5L3 21V5.5A2.5 2.5 0 0 1 5.5 3h13A2.5 2.5 0 0 1 21 5.5z"/></svg>
+        <span class="nav-label">反馈队列</span>
       </a>
       {% if user.is_admin %}
       <a href="/settings" class="nav-link {% if request.url.path.startswith('/settings') %}nav-active{% endif %}" title="设置">
-        <span class="w-5 text-center">⚙</span><span class="nav-label">设置</span>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-6M4 11V3M12 21v-9M12 8V3M20 21v-4M20 13V3M1.5 15h5M9.5 8h5M17.5 17h5"/></svg>
+        <span class="nav-label">设置</span>
       </a>
       {% endif %}
     </div>
@@ -115,22 +235,24 @@
   </aside>
 
   <!-- ================= 中间主区域 ================= -->
-  <div class="flex-1 flex flex-col min-w-0">
-    <header class="h-12 bg-white border-b border-gray-200 flex items-center justify-between px-4 shrink-0">
-      <div class="text-xs text-gray-500">{% block breadcrumb %}{% endblock %}</div>
-      <div class="flex items-center gap-2">
+  <div class="app-main flex-1 flex flex-col min-w-0">
+    <header class="app-header h-12 bg-white border-b border-gray-200 flex items-center justify-between gap-2 px-4 shrink-0">
+      <div class="text-xs text-gray-500 min-w-0 truncate">{% block breadcrumb %}{% endblock %}</div>
+      <div class="flex items-center gap-2 shrink-0">
         {% if ai_off is defined and ai_off %}
         <span class="chip-warn">AI 未配置</span>
         {% endif %}
         {% block topbar_actions %}{% endblock %}
         <button type="button" onclick="toggleRight()"
-                class="btn-ghost btn-sm" id="right-toggle" title="展开/收起右侧信息栏">
-          ▶ 主数据与行情
+                class="btn-ghost btn-sm inline-flex items-center gap-1.5"
+                id="right-toggle" title="展开/收起右侧信息栏">
+          <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+          <span id="right-toggle-label">行情与主数据</span>
         </button>
       </div>
     </header>
 
-    <main class="flex-1 overflow-y-auto p-4">
+    <main class="app-content flex-1 overflow-y-auto p-4">
       {% block content %}{% endblock %}
     </main>
   </div>
@@ -149,8 +271,10 @@
         <div class="flex gap-1">
           <button type="button" onclick="refreshMarket(this)"
                   class="btn-ghost btn-sm">刷新行情</button>
-          <button type="button" onclick="toggleRight()" class="btn-ghost btn-sm"
-                  title="收起右侧信息栏">✕ 收起</button>
+          <button type="button" onclick="toggleRight()" class="btn-ghost btn-sm inline-flex items-center gap-1"
+                  title="收起右侧信息栏">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            收起</button>
         </div>
       </div>
 
@@ -189,7 +313,7 @@
 
       <div class="pt-1 border-t border-gray-200">
         <div class="text-xs text-gray-400 mb-2">
-          主数据全账户共享。点击 ✎ 弹窗维护，改动对所有人生效。
+          主数据全账户共享。点各行右侧的编辑按钮弹窗维护，改动对所有人生效。
         </div>
       </div>
 
@@ -197,7 +321,7 @@
       {% set pcount = sidebar.ports|length %}
       <details id="sec-ports" class="border border-gray-200 rounded-md">
         <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between items-center hover:bg-gray-50 rounded-md">
-          <span><span class="sec-arrow inline-block w-4 text-gray-400">▸</span>港口 <span class="text-gray-400 font-normal">({{ pcount }})</span></span>
+          <span><svg class="ico ico-sm sec-arrow text-gray-400 transition-transform" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>港口 <span class="text-gray-400 font-normal">({{ pcount }})</span></span>
           <button type="button" class="btn-ghost btn-sm"
                   onclick="event.preventDefault();event.stopPropagation();openMasterModal('ports')"
                   title="新增港口">+</button>
@@ -213,8 +337,9 @@
                 装/卸 {{ "{:,.0f}".format(p.load_rate) if p.load_rate else '—' }}
               </div>
             </div>
-            <button type="button" class="btn-ghost btn-sm opacity-0 group-hover:opacity-100"
-                    onclick="openMasterModal('ports', {{ p.id }})">✎</button>
+            <button type="button" class="btn-ghost btn-sm reveal opacity-0 group-hover:opacity-100"
+                    title="编辑该港口" aria-label="编辑港口 {{ p.name }}"
+                    onclick="openMasterModal('ports', {{ p.id }})"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
           </div>
           {% else %}
           <p class="px-2 py-2 text-xs text-gray-400">暂无港口</p>
@@ -225,7 +350,7 @@
       <!-- 船舶 -->
       <details id="sec-vessels" class="border border-gray-200 rounded-md">
         <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between items-center hover:bg-gray-50 rounded-md">
-          <span><span class="sec-arrow inline-block w-4 text-gray-400">▸</span>船舶 <span class="text-gray-400 font-normal">({{ sidebar.vessels|length }})</span></span>
+          <span><svg class="ico ico-sm sec-arrow text-gray-400 transition-transform" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>船舶 <span class="text-gray-400 font-normal">({{ sidebar.vessels|length }})</span></span>
           <button type="button" class="btn-ghost btn-sm"
                   onclick="event.preventDefault();event.stopPropagation();openMasterModal('vessels')"
                   title="新增船舶">+</button>
@@ -237,8 +362,9 @@
               <div class="text-sm truncate">{{ vs.name }}</div>
               <div class="text-xs text-gray-400">{{ "{:,.0f}".format(vs.dwt) }} DWT · {{ vs.built_year }} 年</div>
             </div>
-            <button type="button" class="btn-ghost btn-sm opacity-0 group-hover:opacity-100"
-                    onclick="openMasterModal('vessels', {{ vs.id }})">✎</button>
+            <button type="button" class="btn-ghost btn-sm reveal opacity-0 group-hover:opacity-100"
+                    title="编辑该船舶" aria-label="编辑船舶 {{ vs.name }}"
+                    onclick="openMasterModal('vessels', {{ vs.id }})"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
           </div>
           {% else %}
           <p class="px-2 py-2 text-xs text-gray-400">暂无船舶</p>
@@ -249,7 +375,7 @@
       <!-- 货种 -->
       <details id="sec-cargos" class="border border-gray-200 rounded-md">
         <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between items-center hover:bg-gray-50 rounded-md">
-          <span><span class="sec-arrow inline-block w-4 text-gray-400">▸</span>货种 <span class="text-gray-400 font-normal">({{ sidebar.cargos|length }})</span></span>
+          <span><svg class="ico ico-sm sec-arrow text-gray-400 transition-transform" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>货种 <span class="text-gray-400 font-normal">({{ sidebar.cargos|length }})</span></span>
           <button type="button" class="btn-ghost btn-sm"
                   onclick="event.preventDefault();event.stopPropagation();openMasterModal('cargos')"
                   title="新增货种">+</button>
@@ -261,8 +387,9 @@
               <div class="text-sm truncate">{{ ct.name }}</div>
               <div class="text-xs text-gray-400">运价 {{ ct.default_freight }} · 佣金 {{ "%.3f"|format(ct.default_comm) }}</div>
             </div>
-            <button type="button" class="btn-ghost btn-sm opacity-0 group-hover:opacity-100"
-                    onclick="openMasterModal('cargos', {{ ct.id }})">✎</button>
+            <button type="button" class="btn-ghost btn-sm reveal opacity-0 group-hover:opacity-100"
+                    title="编辑该货种" aria-label="编辑货种 {{ ct.name }}"
+                    onclick="openMasterModal('cargos', {{ ct.id }})"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
           </div>
           {% else %}
           <p class="px-2 py-2 text-xs text-gray-400">暂无货种</p>
@@ -279,6 +406,32 @@
 
 </div>
 
+<!-- ================= 窄屏：底部标签栏（拇指可达，替代左侧导航） ================= -->
+<nav id="bottom-nav" aria-label="主导航">
+  <a href="/" class="{% if request.url.path == '/' %}tab-active{% endif %}">
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
+    工作台
+  </a>
+  <a href="/voyages" class="{% if request.url.path.startswith('/voyages') %}tab-active{% endif %}">
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 6H14a4 4 0 0 1 0 8h-4a4 4 0 0 0 0 8h6.5"/></svg>
+    航线
+  </a>
+  <a href="/master" class="{% if request.url.path.startswith('/master') %}tab-active{% endif %}">
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v13c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-13"/><path d="M4 12c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5"/></svg>
+    主数据
+  </a>
+  <a href="/feedback" class="{% if request.url.path.startswith('/feedback') %}tab-active{% endif %}">
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14.5a2.5 2.5 0 0 1-2.5 2.5H7.5L3 21V5.5A2.5 2.5 0 0 1 5.5 3h13A2.5 2.5 0 0 1 21 5.5z"/></svg>
+    反馈
+  </a>
+  <button type="button" onclick="openAccountModal()">
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.75"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg>
+    我的
+  </button>
+</nav>
+
+<div id="scrim" onclick="closeDrawer()" aria-hidden="true"></div>
+
 <!-- ================= 通用弹框 ================= -->
 <div id="modal-overlay"
      class="fixed inset-0 bg-black/30 z-50 hidden items-center justify-center p-6"
@@ -286,7 +439,7 @@
   <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
     <div class="flex items-center justify-between px-5 py-3 border-b border-gray-200">
       <h3 id="modal-title" class="font-semibold text-gray-900">维护</h3>
-      <button type="button" onclick="closeModal()" class="text-gray-400 hover:text-gray-700 text-xl leading-none" aria-label="关闭弹窗" id="modal-close">×</button>
+      <button type="button" onclick="closeModal()" class="text-gray-500 hover:text-gray-800 inline-flex items-center justify-center w-8 h-8 -mr-1.5 rounded-md hover:bg-gray-100" aria-label="关闭弹窗" id="modal-close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <div id="modal-body" class="px-5 py-4 overflow-y-auto"></div>
     <div class="px-5 py-3 border-t border-gray-200 flex justify-end gap-2" id="modal-footer"></div>
@@ -300,51 +453,100 @@
 
 <!-- 基础布局与弹框脚本先加载，页面脚本随后可用 openModal/esc 等 -->
 <script>
-/* ============ 布局持久化 ============ */
+/* ============ 布局：宽屏持久侧栏，窄屏浮层抽屉 ============
+   ≥1280px 才是三栏工作台；再窄就把右栏做成浮层 —— 否则
+   220px 导航加 320px 右栏会把正文挤到没法读。 */
+const DESKTOP_MIN = 1280;
+function isWide() { return window.innerWidth >= DESKTOP_MIN; }
+
 function applyLayout() {
-  const collapsed = localStorage.getItem('ce_nav_collapsed') === '1';
-  const rightOpen = localStorage.getItem('ce_right_open') === '1';
   const nav = document.getElementById('left-nav');
+  const rp = document.getElementById('right-panel');
+  const wide = isWide();
+
+  // 左栏在 <768px 由 CSS 隐藏（改走底部标签栏）；≥768px 才需要给宽度，
+  // 否则清掉内联宽度会让它塌成内容宽度
+  const navShown = window.innerWidth >= 768;
   if (nav) {
-    nav.style.width = collapsed ? '60px' : '220px';
+    const collapsed = localStorage.getItem('ce_nav_collapsed') === '1';
+    nav.style.width = navShown ? (collapsed ? '60px' : '220px') : '';
     nav.querySelectorAll('.nav-label').forEach(el => {
-      el.style.display = collapsed ? 'none' : '';
+      el.style.display = (navShown && collapsed) ? 'none' : '';
     });
   }
-  const rp = document.getElementById('right-panel');
+
   if (rp) {
-    rp.style.width = rightOpen ? '320px' : '0';
-    rp.style.overflow = rightOpen ? 'auto' : 'hidden';
+    if (wide) {
+      const rightOpen = localStorage.getItem('ce_right_open') === '1';
+      rp.classList.remove('is-overlay');
+      rp.style.width = rightOpen ? '320px' : '0';
+      rp.style.overflow = rightOpen ? 'auto' : 'hidden';
+    } else {
+      rp.style.width = '';
+      rp.style.overflow = '';
+      rp.classList.add('is-overlay');
+    }
   }
+
   // 顶栏按钮随状态变文案，避免「不知道点开会怎样」
+  const lbl = document.getElementById('right-toggle-label');
+  if (lbl) {
+    const open = wide ? localStorage.getItem('ce_right_open') === '1'
+                      : document.body.classList.contains('drawer-open');
+    lbl.textContent = wide ? (open ? '收起行情侧栏' : '展开行情侧栏') : '行情与主数据';
+  }
   const rbtn = document.getElementById('right-toggle');
   if (rbtn) {
-    rbtn.textContent = rightOpen ? '▶ 收起主数据与行情' : '◀ 展开主数据与行情';
-    rbtn.title = rightOpen ? '收起右侧信息栏' : '展开右侧信息栏（行情 + 主数据速查）';
+    rbtn.title = wide ? '展开或收起右侧信息栏（行情 + 主数据速查）'
+                      : '打开行情与主数据侧栏';
+    rbtn.setAttribute('aria-expanded',
+      String(wide ? localStorage.getItem('ce_right_open') === '1'
+                  : document.body.classList.contains('drawer-open')));
   }
 }
+
+function toggleRight() {
+  if (isWide()) {
+    const o = localStorage.getItem('ce_right_open') === '1';
+    localStorage.setItem('ce_right_open', o ? '0' : '1');
+  } else {
+    document.body.classList.toggle('drawer-open');
+  }
+  applyLayout();
+}
+
+function closeDrawer() {
+  document.body.classList.remove('drawer-open');
+  applyLayout();
+}
+
+/* 跨断点时重新套布局：抽屉状态不该跟着窗口缩放残留 */
+let _wasWide = isWide();
+window.addEventListener('resize', () => {
+  const now = isWide();
+  if (now !== _wasWide) {
+    _wasWide = now;
+    document.body.classList.remove('drawer-open');
+  }
+  applyLayout();
+});
+applyLayout();
 
 /* ============ 右栏分区折叠：状态持久化 ============
    港口/船舶/货种三段的展开收起记在 localStorage，刷新与换页都保持；
    默认全收起（不再写死 <details open>）。 */
 const SEC_IDS = ['sec-ports', 'sec-vessels', 'sec-cargos'];
-function syncSection(el) {
-  const ar = el.querySelector('.sec-arrow');
-  if (ar) ar.textContent = el.open ? '▾' : '▸';
-}
 function applySections() {
   for (const id of SEC_IDS) {
     const el = document.getElementById(id);
     if (!el) continue;
     el.open = localStorage.getItem('ce_sec_' + id) === '1';
-    syncSection(el);
   }
 }
 document.addEventListener('toggle', e => {
   const el = e.target;
   if (el instanceof HTMLDetailsElement && el.id.indexOf('sec-') === 0) {
     localStorage.setItem('ce_sec_' + el.id, el.open ? '1' : '0');
-    syncSection(el);
   }
 }, true);
 applySections();
@@ -353,12 +555,6 @@ function toggleNav() {
   localStorage.setItem('ce_nav_collapsed', c ? '0' : '1');
   applyLayout();
 }
-function toggleRight() {
-  const o = localStorage.getItem('ce_right_open') === '1';
-  localStorage.setItem('ce_right_open', o ? '0' : '1');
-  applyLayout();
-}
-applyLayout();
 
 /* ============ 弹框 ============ */
 let _modalLastFocus = null;
@@ -380,7 +576,31 @@ function closeModal() {
   document.getElementById('modal-overlay').classList.remove('flex');
   if (_modalLastFocus) { _modalLastFocus.focus(); _modalLastFocus = null; }
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (document.body.classList.contains('drawer-open')) closeDrawer();
+  else closeModal();
+});
+
+/* ============ 账户（窄屏底部「我的」） ============
+   未登录页没有 user，也不渲染底部标签栏，整个函数不必存在 */
+{% if user %}
+function openAccountModal() {
+  const name = {{ (user.display_name or user.username)|tojson }};
+  const isAdmin = {{ 'true' if user.is_admin else 'false' }};
+  const rows = [['账号', name], ['角色', isAdmin ? '管理员' : '普通用户']];
+  const grid = '<div class="space-y-2 text-sm">'
+    + rows.map(([k, v]) => `<div class="flex justify-between gap-4 py-1.5 border-b border-gray-100">
+        <span class="text-gray-500">${esc(k)}</span>
+        <span class="font-medium text-gray-900">${esc(v)}</span></div>`).join('')
+    + '</div>'
+    + '<p class="text-xs text-gray-500 mt-3">主数据全账户共享；航线与报价历史按账号隔离，别人看不到。</p>';
+  const footer = (isAdmin ? '<a class="btn-ghost mr-auto" href="/settings">系统设置</a>' : '')
+    + '<form method="post" action="/logout" class="inline">'
+    + '<button class="btn-danger" type="submit">退出登录</button></form>';
+  openModal('我的', grid, footer);
+}
+{% endif %}
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c =>

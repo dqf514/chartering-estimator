@@ -24,7 +24,7 @@
 <div class="flex gap-1 border-b border-gray-200 mb-4 overflow-x-auto">
   {% for key, label in [('vessels','船舶'), ('ports','港口'), ('cargos','货种'), ('navi','使费与租金')] %}
   <button type="button" onclick="location.href='/master?tab={{ key }}'"
-    class="px-4 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors
+    class="tab-btn px-4 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors
            {{ 'border-blue-600 text-blue-700' if tab == key else 'border-transparent text-gray-500 hover:text-gray-700' }}">
     {{ label }}
   </button>
@@ -61,7 +61,7 @@
       {% if tab == 'ports' %}
       <button type="button" class="btn-ghost btn-sm" id="geocode-btn"
               onclick="geocodePorts(this)"
-              title="UN/LOCODE 港口级坐标优先，Open-Meteo 城市级兜底">🌐 自动补全坐标</button>
+              title="UN/LOCODE 港口级坐标优先，Open-Meteo 城市级兜底"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/></svg>自动补全坐标</button>
       {% endif %}
       <button type="button" class="btn-primary btn-sm"
               onclick="openMasterModal('{{ tab }}')">+ 新增</button>
@@ -69,7 +69,7 @@
   </div>
 
   <div class="overflow-x-auto">
-  <table class="w-full">
+  <table class="w-full stack-table">
     <thead><tr>
       {% for f, label, _ in cols %}<th class="th">{{ label }}</th>{% endfor %}
       <th class="th">状态</th><th class="th">操作</th>
@@ -78,20 +78,21 @@
     {% for r in data[tab] %}
     <tr class="{{ 'bg-gray-50 text-gray-400' if r.is_archived else '' }}">
       {% for f, label, typ in cols %}
-      <td class="td p-1">
+      <td class="td p-1" data-label="{{ label }}">
         <input class="input text-xs py-1" type="{{ typ }}" step="any"
                data-row="{{ r.id }}" data-f="{{ f }}"
                value="{{ r[f] if r[f] is not none else '' }}"
                {% if r.is_archived %}disabled{% endif %}>
       </td>
       {% endfor %}
-      <td class="td text-xs">
+      <td class="td text-xs" data-label="状态">
         {% if r.is_archived %}<span class="chip-gray">已归档</span>
         {% else %}<span class="chip-ok">启用</span>{% endif %}
       </td>
-      <td class="td whitespace-nowrap">
+      <td class="td whitespace-nowrap" data-label="操作">
+        <div class="flex gap-2">
         {% if not r.is_archived %}
-        <button class="btn-primary btn-sm" type="button"
+        <button class="btn-primary btn-sm flex-1" type="button"
                 onclick="saveInline('{{ tab }}',{{ r.id }},this)">保存</button>
         <button class="btn-danger btn-sm" type="button"
                 onclick="confirmArchive('{{ tab }}',{{ r.id }})">归档</button>
@@ -100,6 +101,7 @@
           <button class="btn-ghost btn-sm" type="submit">恢复</button>
         </form>
         {% endif %}
+        </div>
       </td>
     </tr>
     {% else %}
@@ -111,7 +113,8 @@
 
   <p class="text-xs text-gray-400 mt-3">
     {% if tab == 'ports' %}
-    ⚠ 装卸率与等泊时间没有免费公开数据源，这里的值是经验基准，界面会标「② 内置基准」。
+    <svg class="ico ico-sm text-amber-500" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+    装卸率与等泊时间没有免费公开数据源，这里的值是经验基准，界面会标「② 内置基准」。
     坐标来自 UN/LOCODE 官方列表（港口级）+ Open-Meteo 地理编码（城市级兜底），
     「自动补全坐标」只填空缺、不覆盖手填值；河口港（长江/尼日尔河三角洲）
     坐标能补上，但海况查询可能无数据（海洋模式不覆盖江河，会如实报「查不到」）。

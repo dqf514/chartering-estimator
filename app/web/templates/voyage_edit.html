@@ -82,7 +82,7 @@
       港口/货种可从下拉选择或直接输入 —— <b>新名字保存后自动登记进主数据</b>（备注标「待维护」），有空再补经验值。
     </p>
     <div class="overflow-x-auto">
-    <table class="w-full" id="cargo-table">
+    <table class="w-full stack-table" id="cargo-table">
       <thead><tr>
         <th class="th">货种</th><th class="th num">实际吨</th><th class="th num">计费吨</th>
         <th class="th num">运价</th><th class="th num">Lin.in</th><th class="th num">Lin.out</th>
@@ -107,11 +107,12 @@
       <button class="btn-ghost btn-sm" type="button" onclick="addPort()">+ 添加一行</button>
     </div>
     <p class="text-xs text-gray-400 mb-3">
-      ⚠ 顺序即挂靠顺序。装卸率/等泊/装卸费<b>留空 → 自动取港口主数据默认值</b>；
+      <svg class="ico ico-sm text-amber-500" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+      顺序即挂靠顺序。装卸率/等泊/装卸费<b>留空 → 自动取港口主数据默认值</b>；
       「作业天」留空 = 引擎自动算，填了才覆盖。新港口名保存后自动登记进主数据，待维护。
     </p>
     <div class="overflow-x-auto">
-    <table class="w-full">
+    <table class="w-full stack-table">
       <thead><tr>
         <th class="th">港口</th><th class="th">类型</th><th class="th num">航距(nm)</th>
         <th class="th num">装卸率</th><th class="th num">等泊天</th>
@@ -159,8 +160,8 @@ function inp(v, attrs = '') {
 
 // 反馈 #2（P0）：数字输入框必须带 data-f/data-i，否则监听器拿不到字段名，
 // 输入的数字永远进不了数组 —— 保存即丢。
-function numCell(v, w, field, index) {
-  return `<td class="td p-1"><input type="number" step="any" class="input text-xs py-1"
+function numCell(v, w, field, index, label) {
+  return `<td class="td p-1" data-label="${label}"><input type="number" step="any" class="input text-xs py-1"
           style="width:${w}" data-f="${field}" data-i="${index}" value="${v ?? ''}"></td>`;
 }
 
@@ -168,21 +169,20 @@ function renderCargo() {
   const tb = document.getElementById('cargo-body');
   tb.innerHTML = CARGO.map((r, i) => `
     <tr>
-      <td class="td p-1"><input class="input text-xs py-1" list="dl-cargo"
+      <td class="td p-1" data-label="货种"><input class="input text-xs py-1" list="dl-cargo"
         style="width:110px" data-f="cargo" data-i="${i}" value="${r.cargo ?? ''}"></td>
-      ${numCell(r.mt, '72px', 'mt', i)}
-      ${numCell(r.rt, '72px', 'rt', i)}
-      ${numCell(r.freight, '64px', 'freight', i)}
-      ${numCell(r.liner_in, '60px', 'liner_in', i)}
-      ${numCell(r.liner_out, '60px', 'liner_out', i)}
-      <td class="td p-1"><input type="number" step="0.001" class="input text-xs py-1"
-        style="width:64px" data-f="comm" data-i="${i}" value="${r.comm ?? ''}"></td>
-      <td class="td p-1"><input class="input text-xs py-1" list="dl-ports"
+      ${numCell(r.mt, '72px', 'mt', i, '实际吨')}
+      ${numCell(r.rt, '72px', 'rt', i, '计费吨')}
+      ${numCell(r.freight, '64px', 'freight', i, '运价')}
+      ${numCell(r.liner_in, '60px', 'liner_in', i, 'Lin.in')}
+      ${numCell(r.liner_out, '60px', 'liner_out', i, 'Lin.out')}
+      ${numCell(r.comm, '64px', 'comm', i, '佣金')}
+      <td class="td p-1" data-label="装港"><input class="input text-xs py-1" list="dl-ports"
         style="width:110px" data-f="load_port" data-i="${i}" value="${r.load_port ?? ''}"></td>
-      <td class="td p-1"><input class="input text-xs py-1" list="dl-ports"
+      <td class="td p-1" data-label="卸港"><input class="input text-xs py-1" list="dl-ports"
         style="width:110px" data-f="disch_port" data-i="${i}" value="${r.disch_port ?? ''}"></td>
-      <td class="td p-1"><button type="button" class="btn-danger btn-sm"
-        onclick="delCargo(${i})">删</button></td>
+      <td class="td p-1"><button type="button" class="btn-danger btn-sm w-full"
+        onclick="delCargo(${i})">删除此行</button></td>
     </tr>`).join('');
 
   tb.querySelectorAll('input').forEach(el => {
@@ -213,23 +213,27 @@ function renderPorts() {
   const tb = document.getElementById('port-body');
   tb.innerHTML = PORTS.map((r, i) => `
     <tr>
-      <td class="td p-1"><input class="input text-xs py-1" list="dl-ports"
+      <td class="td p-1" data-label="港口"><input class="input text-xs py-1" list="dl-ports"
         style="width:120px" data-f="name" data-i="${i}" value="${r.name ?? ''}"></td>
-      <td class="td p-1">
+      <td class="td p-1" data-label="类型">
         <select class="input text-xs py-1" style="width:88px" data-f="kind" data-i="${i}">
           ${['', 'LDG', 'BB', 'DISCHG'].map(k =>
             `<option value="${k}" ${r.kind === k ? 'selected' : ''}>${k || '—'}</option>`).join('')}
         </select>
       </td>
-      ${numCell(r.distance_nm, '72px', 'distance_nm', i)}
-      ${numCell(r.ld_rate, '84px', 'ld_rate', i)}
-      ${numCell(r.waiting, '72px', 'waiting', i)}
-      ${numCell(r.port_da, '90px', 'port_da', i)}
-      ${numCell(r.workg_override, '80px', 'workg_override', i)}
+      ${numCell(r.distance_nm, '72px', 'distance_nm', i, '航距(nm)')}
+      ${numCell(r.ld_rate, '84px', 'ld_rate', i, '装卸率')}
+      ${numCell(r.waiting, '72px', 'waiting', i, '等泊天')}
+      ${numCell(r.port_da, '90px', 'port_da', i, '装卸费')}
+      ${numCell(r.workg_override, '80px', 'workg_override', i, '作业天覆盖')}
       <td class="td p-1">
-        <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},-1)" aria-label="上移">↑</button>
-        <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},1)" aria-label="下移">↓</button>
-        <button type="button" class="btn-danger btn-sm" onclick="delPort(${i})">删</button>
+        <div class="flex gap-1.5">
+          <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},-1)"
+                  aria-label="上移此港口" title="上移"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+          <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},1)"
+                  aria-label="下移此港口" title="下移"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <button type="button" class="btn-danger btn-sm flex-1" onclick="delPort(${i})">删除此行</button>
+        </div>
       </td>
     </tr>`).join('');
 
