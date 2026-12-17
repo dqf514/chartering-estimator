@@ -32,10 +32,205 @@
   </div>
 </div>
 
-<!-- ===== 上方横向三分：报价与核心数字 · 装卸率敏感性 · 告警 ===== -->
-<div class="grid grid-cols-1 lg:grid-cols-3 gap-3 mb-4">
+<!-- ===== ① 输入区：数值一行 · 选项一行 · 按钮一行 ===== -->
+<form method="post" action="/quote">
+<input type="hidden" name="voyage_id" value="{{ current.id }}">
+<input type="hidden" name="with_intel" id="with-intel" value="1">
 
-  {# ---- 左：建议报价 + 四个核心数字（原来分成一张主卡加一排 KPI，合成一块） ---- #}
+<div class="card mb-3">
+  {# param_state：POST 重算后回填用户输入；GET 首屏用航线存的默认值 #}
+  {% set ps = (param_state if param_state else {}) %}
+
+  {# 第一行：数值与文本输入 #}
+  <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
+    <div>
+      <label class="label">目标利润率 %</label>
+      <input class="input" type="number" name="target_margin"
+             value="{{ ps.get('target_margin', current.target_margin_pct) }}" step="0.5">
+    </div>
+    <div>
+      <label class="label">区间浮动 %</label>
+      <input class="input" type="number" name="band"
+             value="{{ ps.get('band', current.band_pct) }}" step="0.5">
+    </div>
+    <div>
+      <label class="label">燃油单价 $/吨</label>
+      <input class="input" type="number" name="fo_price" step="1"
+             value="{{ ps.get('fo_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
+    </div>
+    <div>
+      <label class="label">柴油单价 $/吨</label>
+      <input class="input" type="number" name="do_price" step="1"
+             value="{{ ps.get('do_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
+    </div>
+    <div>
+      <label class="label">报价单号</label>
+      <input class="input" type="text" name="quote_no" maxlength="40"
+             value="{{ ps.get('quote_no', '') if ps else '' }}" placeholder="留空自动生成">
+    </div>
+    <div>
+      <label class="label">客户</label>
+      <input class="input" type="text" name="customer" maxlength="80"
+             value="{{ ps.get('customer', '') if ps else '' }}" placeholder="可选">
+    </div>
+    <div>
+      <label class="label">报价有效期至</label>
+      <input class="input" type="date" name="valid_until"
+             value="{{ ps.get('valid_until', '') if ps else '' }}">
+    </div>
+  </div>
+
+  {# 第二行：口径开关。标签刻意写短以保住一行，完整说明挂在 title 上 #}
+  <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-gray-600 mt-3">
+    <label class="flex items-center gap-1.5 cursor-default"
+           title="原表把 PORT D/A 重复计入一次，导致成本虚高。这是四处口径问题里影响最大的一处。">
+      <input type="checkbox" name="dedupe_port_da" value="1"
+             {% if fixes.dedupe_port_da %}checked{% endif %}>
+      去重 PORT D/A（影响最大）
+    </label>
+    <label class="flex items-center gap-1.5 cursor-default"
+           title="原表把 CARGO CLAIM 与 MISC 各计一次，同一笔算两遍。">
+      <input type="checkbox" name="dedupe_cargo_claim" value="1"
+             {% if fixes.dedupe_cargo_claim %}checked{% endif %}>
+      去重 CARGO CLAIM
+    </label>
+    <label class="flex items-center gap-1.5 cursor-default"
+           title="原表首港航段的判断条件恒假，首段天数算不出来。当前航线的这一段本来就是 0，开了也没差别。">
+      <input type="checkbox" name="drop_first_leg" value="1"
+             {% if fixes.drop_first_leg_days %}checked{% endif %}>
+      剔除首港航段天数
+    </label>
+    <label class="flex items-center gap-1.5 cursor-default"
+           title="原表不分压载/满载，一律按 20.5 吨/天算油耗。开启后按船舶实际油耗曲线走。">
+      <input type="checkbox" name="use_curve" value="1"
+             {% if fixes.use_consumption_curve %}checked{% endif %}>
+      用实际油耗曲线替代 20.5t/天
+    </label>
+    <label class="flex items-center gap-1.5 text-gray-700 cursor-default"
+           title="不勾 = 只试算，改完的利润率和开关不落库；勾上才会写进这条航线，成为下次打开的默认值。">
+      <input type="checkbox" name="persist" value="1"
+             {% if ps.get('persist') %}checked{% endif %}>
+      保存为航线默认（不勾=只试算）
+    </label>
+  </div>
+
+  {# 第三行：动作 #}
+  <div class="flex flex-wrap items-center gap-2 mt-3">
+    <button class="btn-primary" type="submit" id="recalc-btn">重算报价</button>
+    <button class="btn-ghost" type="button" onclick="toggleIntel(this)">不取数快算</button>
+    <button class="btn-ghost inline-flex items-center gap-1.5" type="button" onclick="window.print()" aria-label="打印报价单"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>打印</button>
+    <a class="btn-ghost inline-flex items-center gap-1.5"
+       href="/quote/export?voyage_id={{ current.id }}">导出 CSV</a>
+    <span class="text-xs text-gray-500 ml-auto hidden xl:inline">CSV 可直接用 Excel 打开</span>
+  </div>
+</div>
+</form>
+
+<!-- ===== ② 提示区：紧贴输入区，别埋到数据表底下 ===== -->
+{% if quote.warnings or (not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim) %}
+<div class="space-y-2 mb-3">
+  {# 反馈 #10/#13：警告分级 —— 亏损/不可接=红，舱容/口径类=琥珀，一般提示=蓝 #}
+  {% for w in quote.warnings %}
+    {% set sev = 'red' if ('亏损' in w or '不可接' in w)
+                  else ('amber' if ('舱容' in w or '偏长' in w or '仅' in w or '请确认' in w or '漏维护' in w or '按 0' in w)
+                  else 'blue') %}
+    {% set box = {
+      'red':   'bg-red-50 border-red-400 text-red-900',
+      'amber': 'bg-amber-50 border-amber-400 text-amber-900',
+      'blue':  'bg-blue-50 border-blue-400 text-blue-900',
+    }[sev] %}
+    {% set icon = {
+      'red':   '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
+      'amber': '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
+      'blue':  '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V11M12 7.5h.01"/></svg>',
+    }[sev] %}
+    <div class="p-2.5 {{ box }} border-l-4 rounded-sm text-xs flex gap-1.5 items-start">{{ icon|safe }}<span>{{ w }}</span></div>
+  {% endfor %}
+  {% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
+  <div class="p-2.5 bg-amber-50 border-l-4 border-amber-400 rounded-sm text-xs text-amber-900">
+    当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
+    使成本虚高、TCE 被低估 3~11%。在上方勾选修正开关可看修正后数值。
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<!-- ===== ③ 中部：原始数据 —— 航段排程 · 货源明细 ===== -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-3">
+
+  <!-- 航段排程 -->
+  <div class="card">
+    <div class="section-title">航段排程</div>
+    <div class="overflow-x-auto">
+    <table class="w-full">
+      <thead><tr>
+        <th class="th">港口</th><th class="th num">航距</th><th class="th num">海运</th>
+        <th class="th num">作业</th><th class="th num">等泊</th>
+      </tr></thead>
+      <tbody>
+      {% set leg_total = (res.sea_days + res.work_days + res.waiting_days) or 1 %}
+      {% for lg in res.legs %}
+        {% if lg.port or lg.distance_nm %}
+        {% set lg_days = (lg.sea_days or 0) + (lg.workg or 0) + (lg.waiting or 0) %}
+        <tr>
+          <td class="td">
+            {# 反馈 #12.4：ST 是行话，界面翻译掉（引擎口径不动） #}
+            {% if (lg.port or '')|upper == 'ST' %}起始港{% else %}{{ lg.port or "—" }}{% endif %}
+            <div class="h-1 rounded bg-gray-100 mt-1">
+              <div class="h-1 rounded bg-cyan-400" style="width:{{ (lg_days/leg_total*100)|round(1) }}%"></div>
+            </div>
+          </td>
+          <td class="td num text-gray-500">{{ "%.0f"|format(lg.distance_nm) }}</td>
+          <td class="td num">{{ "%.2f"|format(lg.sea_days) if lg.sea_days else "—" }}</td>
+          <td class="td num">{{ "%.1f"|format(lg.workg) if lg.workg else "—" }}</td>
+          <td class="td num">{{ "%.1f"|format(lg.waiting) if lg.waiting else "—" }}</td>
+        </tr>
+        {% endif %}
+      {% endfor %}
+      <tr class="font-semibold bg-gray-50">
+        <td class="td">合计</td>
+        <td class="td num text-gray-500">{{ "{:,.0f}".format(res.total_miles) }}</td>
+        <td class="td num">{{ "%.2f"|format(res.sea_days) }}</td>
+        <td class="td num">{{ "%.2f"|format(res.work_days) }}</td>
+        <td class="td num">{{ "%.2f"|format(res.waiting_days) }}</td>
+      </tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="text-xs text-gray-500 mt-2">
+      压载段按满载参数估算（沿用原表口径）。
+    </p>
+  </div>
+
+  <!-- 货源明细 -->
+  <div class="card">
+    <div class="section-title">货源明细</div>
+    <div class="overflow-x-auto">
+    <table class="w-full">
+      <thead><tr>
+        <th class="th">货种</th><th class="th num">计费吨</th>
+        <th class="th num">运价</th><th class="th">装卸港</th>
+      </tr></thead>
+      <tbody>
+      {% for c in v.cargo_lines %}
+      <tr>
+        <td class="td">{{ c.cargo or "—" }}</td>
+        <td class="td num">{{ "{:,.0f}".format(c.rt) if c.rt else "—" }}</td>
+        <td class="td num">{{ c.freight|numfmt }}</td>
+        <td class="td text-xs text-gray-500">
+          {{ c.load_port or "—" }} → {{ c.disch_port or "—" }}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+</div>
+<!-- ===== ④ 底部：结果区 —— 建议报价与汇总 · 成本构成 · 装卸率敏感性 ===== -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+
+  {# 建议报价 + 四个核心数字 #}
   <div class="card border-blue-300">
     <div class="text-xs font-medium text-gray-500">建议报价</div>
     <div class="text-3xl font-bold text-blue-600 tracking-tight mt-0.5">
@@ -82,67 +277,6 @@
     </div>
   </div>
 
-  {# ---- 中：装卸率敏感性（反馈 #11，从页面底部提上来）
-     窄屏上排序号靠后 —— 手机上要先看报价、再看告警，敏感性最后 ---- #}
-  <div class="card order-3 lg:order-2">
-    <div class="section-title">装卸率敏感性</div>
-    {% if sensitivity %}
-    <p class="text-xs text-gray-500 mb-2">装卸率整体 ×0.8 / ×1.0 / ×1.2 时的天数与收益 —— 港口拥堵风险的量化参考。</p>
-    <table class="w-full">
-      <thead><tr>
-        <th class="th">装卸率</th><th class="th num">航次天数</th>
-        <th class="th num">TCE（扣租前）</th><th class="th num">利润 ($)</th>
-      </tr></thead>
-      <tbody>
-      {% for s in sensitivity %}
-      <tr {% if s.factor == 1.0 %}class="bg-gray-100 font-medium"{% endif %}>
-        <td class="td">×{{ s.factor }}</td>
-        <td class="td num">{{ "%.1f"|format(s.days) }} 天</td>
-        <td class="td num {{ 'text-red-600' if s.tce < 0 else '' }}">{{ "{:,.0f}".format(s.tce) }} $/天</td>
-        <td class="td num {{ 'text-red-600' if s.profit < 0 else 'text-gray-500' }}">{{ "{:,.0f}".format(s.profit) }} $</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <p class="text-xs text-gray-500">暂不适用。</p>
-    {% endif %}
-  </div>
-
-  {# ---- 右：告警与口径说明 ---- #}
-  <div class="space-y-2 min-w-0 order-2 lg:order-3">
-    {# 反馈 #10/#13：警告分级 —— 亏损/不可接=红，舱容/口径类=琥珀，一般提示=蓝 #}
-    {% for w in quote.warnings %}
-      {% set sev = 'red' if ('亏损' in w or '不可接' in w)
-                    else ('amber' if ('舱容' in w or '偏长' in w or '仅' in w or '请确认' in w or '漏维护' in w or '按 0' in w)
-                    else 'blue') %}
-      {% set box = {
-        'red':   'bg-red-50 border-red-400 text-red-900',
-        'amber': 'bg-amber-50 border-amber-400 text-amber-900',
-        'blue':  'bg-blue-50 border-blue-400 text-blue-900',
-      }[sev] %}
-      {% set icon = {
-        'red':   '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
-        'amber': '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
-        'blue':  '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V11M12 7.5h.01"/></svg>',
-      }[sev] %}
-      <div class="p-2.5 {{ box }} border-l-4 rounded-sm text-xs flex gap-1.5 items-start">{{ icon|safe }}<span>{{ w }}</span></div>
-    {% endfor %}
-    {% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
-    <div class="p-2.5 bg-amber-50 border-l-4 border-amber-400 rounded-sm text-xs text-amber-900">
-      当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
-      使成本虚高、TCE 被低估 3~11%。在下方勾选修正开关可看修正后数值。
-    </div>
-    {% endif %}
-  </div>
-</div>
-
-<form method="post" action="/quote">
-<input type="hidden" name="voyage_id" value="{{ current.id }}">
-
-<!-- ===== 三栏：成本 · 航段 · 货源与参数 ===== -->
-<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-
   <!-- 成本构成 -->
   <div class="card">
     <div class="section-title">成本构成</div>
@@ -178,156 +312,32 @@
     </p>
   </div>
 
-  <!-- 航段排程 -->
+  <!-- 装卸率敏感性 -->
   <div class="card">
-    <div class="section-title">航段排程</div>
-    <div class="overflow-x-auto">
+    <div class="section-title">装卸率敏感性</div>
+    {% if sensitivity %}
+    <p class="text-xs text-gray-500 mb-2">装卸率整体 ×0.8 / ×1.0 / ×1.2 时的天数与收益 —— 港口拥堵风险的量化参考。</p>
     <table class="w-full">
       <thead><tr>
-        <th class="th">港口</th><th class="th num">航距</th><th class="th num">海运</th>
-        <th class="th num">作业</th><th class="th num">等泊</th>
+        <th class="th">装卸率</th><th class="th num">航次天数</th>
+        <th class="th num">TCE（扣租前）</th><th class="th num">利润 ($)</th>
       </tr></thead>
       <tbody>
-      {% set leg_total = (res.sea_days + res.work_days + res.waiting_days) or 1 %}
-      {% for lg in res.legs %}
-        {% if lg.port or lg.distance_nm %}
-        {% set lg_days = (lg.sea_days or 0) + (lg.workg or 0) + (lg.waiting or 0) %}
-        <tr>
-          <td class="td">
-            {# 反馈 #12.4：ST 是行话，界面翻译掉（引擎口径不动） #}
-            {% if (lg.port or '')|upper == 'ST' %}起始港{% else %}{{ lg.port or "—" }}{% endif %}
-            <div class="h-1 rounded bg-gray-100 mt-1">
-              <div class="h-1 rounded bg-cyan-400" style="width:{{ (lg_days/leg_total*100)|round(1) }}%"></div>
-            </div>
-          </td>
-          <td class="td num text-gray-500">{{ "%.0f"|format(lg.distance_nm) }}</td>
-          <td class="td num">{{ "%.2f"|format(lg.sea_days) if lg.sea_days else "—" }}</td>
-          <td class="td num">{{ "%.1f"|format(lg.workg) if lg.workg else "—" }}</td>
-          <td class="td num">{{ "%.1f"|format(lg.waiting) if lg.waiting else "—" }}</td>
-        </tr>
-        {% endif %}
-      {% endfor %}
-      <tr class="font-semibold bg-gray-50">
-        <td class="td">合计</td>
-        <td class="td num text-gray-500">{{ "{:,.0f}".format(res.total_miles) }}</td>
-        <td class="td num">{{ "%.2f"|format(res.sea_days) }}</td>
-        <td class="td num">{{ "%.2f"|format(res.work_days) }}</td>
-        <td class="td num">{{ "%.2f"|format(res.waiting_days) }}</td>
-      </tr>
-      </tbody>
-    </table>
-    </div>
-    <p class="text-xs text-gray-400 mt-2">
-      压载段按满载参数估算（沿用原表口径）。
-    </p>
-  </div>
-
-  <!-- 货源 + 报价参数 -->
-  <div class="card">
-    <div class="section-title">货源明细</div>
-    <div class="overflow-x-auto">
-    <table class="w-full mb-4">
-      <thead><tr>
-        <th class="th">货种</th><th class="th num">计费吨</th>
-        <th class="th num">运价</th><th class="th">装卸港</th>
-      </tr></thead>
-      <tbody>
-      {% for c in v.cargo_lines %}
-      <tr>
-        <td class="td">{{ c.cargo or "—" }}</td>
-        <td class="td num">{{ "{:,.0f}".format(c.rt) if c.rt else "—" }}</td>
-        <td class="td num">{{ c.freight|numfmt }}</td>
-        <td class="td text-xs text-gray-500">
-          {{ c.load_port or "—" }} → {{ c.disch_port or "—" }}
-        </td>
+      {% for s in sensitivity %}
+      <tr {% if s.factor == 1.0 %}class="bg-gray-100 font-medium"{% endif %}>
+        <td class="td">×{{ s.factor }}</td>
+        <td class="td num">{{ "%.1f"|format(s.days) }} 天</td>
+        <td class="td num {{ 'text-red-600' if s.tce < 0 else '' }}">{{ "{:,.0f}".format(s.tce) }} $/天</td>
+        <td class="td num {{ 'text-red-600' if s.profit < 0 else 'text-gray-500' }}">{{ "{:,.0f}".format(s.profit) }} $</td>
       </tr>
       {% endfor %}
       </tbody>
     </table>
-    </div>
-
-    <div class="section-title">报价参数</div>
-    {# param_state：POST 重算后回填用户输入；GET 首屏用航线存的默认值 #}
-    {% set ps = (param_state if param_state else {}) %}
-    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-2">
-      <div>
-        <label class="label">目标利润率 %</label>
-        <input class="input" type="number" name="target_margin"
-               value="{{ ps.get('target_margin', current.target_margin_pct) }}" step="0.5">
-      </div>
-      <div>
-        <label class="label">区间浮动 %</label>
-        <input class="input" type="number" name="band"
-               value="{{ ps.get('band', current.band_pct) }}" step="0.5">
-      </div>
-      <div>
-        <label class="label">燃油单价 $/吨</label>
-        <input class="input" type="number" name="fo_price" step="1"
-               value="{{ ps.get('fo_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
-      </div>
-      <div>
-        <label class="label">柴油单价 $/吨</label>
-        <input class="input" type="number" name="do_price" step="1"
-               value="{{ ps.get('do_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
-      </div>
-      <div>
-        <label class="label">报价单号</label>
-        <input class="input" type="text" name="quote_no" maxlength="40"
-               value="{{ ps.get('quote_no', '') if ps else '' }}" placeholder="留空自动生成">
-      </div>
-      <div>
-        <label class="label">客户</label>
-        <input class="input" type="text" name="customer" maxlength="80"
-               value="{{ ps.get('customer', '') if ps else '' }}" placeholder="可选">
-      </div>
-      <div class="col-span-2 sm:col-span-1">
-        <label class="label">报价有效期至</label>
-        <input class="input" type="date" name="valid_until"
-               value="{{ ps.get('valid_until', '') if ps else '' }}">
-      </div>
-    </div>
-
-    <div class="space-y-1.5 text-xs text-gray-600 mb-3">
-      <label class="flex items-center gap-1.5">
-        <input type="checkbox" name="dedupe_port_da" value="1"
-               {% if fixes.dedupe_port_da %}checked{% endif %}>
-        去重 PORT D/A 重复计入（影响最大）
-      </label>
-      <label class="flex items-center gap-1.5">
-        <input type="checkbox" name="dedupe_cargo_claim" value="1"
-               {% if fixes.dedupe_cargo_claim %}checked{% endif %}>
-        去重 CARGO CLAIM 重复计入
-      </label>
-      <label class="flex items-center gap-1.5">
-        <input type="checkbox" name="drop_first_leg" value="1"
-               {% if fixes.drop_first_leg_days %}checked{% endif %}>
-        剔除首港航段天数（当前首段为 0）
-      </label>
-      <label class="flex items-center gap-1.5">
-        <input type="checkbox" name="use_curve" value="1"
-               {% if fixes.use_consumption_curve %}checked{% endif %}>
-        用实际油耗曲线替代固定 20.5t/天
-      </label>
-      <label class="flex items-center gap-1.5 text-gray-700">
-        <input type="checkbox" name="persist" value="1"
-               {% if ps.get('persist') %}checked{% endif %}>
-        把利润率/口径开关保存为航线默认
-        <span class="text-gray-400">（不勾=只试算，不改航线）</span>
-      </label>
-    </div>
-
-    <div class="flex flex-wrap gap-2">
-      <button class="btn-primary w-full sm:w-auto sm:flex-1" type="submit" id="recalc-btn">重算报价</button>
-      <button class="btn-ghost flex-1 sm:flex-none" type="button" onclick="toggleIntel(this)">不取数快算</button>
-      <button class="btn-ghost inline-flex items-center gap-1.5" type="button" onclick="window.print()" aria-label="打印报价单"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>打印</button>
-      <input type="hidden" name="with_intel" id="with-intel" value="1">
-    </div>
-    <p class="text-xs text-gray-400 mt-2">
-      也可以 <a class="underline" href="/quote/export?voyage_id={{ current.id }}">导出 CSV</a>（Excel 直接打开）。
-    </p>
+    {% else %}
+    <p class="text-xs text-gray-500">暂不适用。</p>
+    {% endif %}
   </div>
 </div>
-</form>
 
 {% if history %}
 <div class="card mt-4">
