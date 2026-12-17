@@ -132,7 +132,8 @@
         <div class="flex gap-1">
           <button type="button" onclick="refreshMarket(this)"
                   class="btn-ghost btn-sm">刷新行情</button>
-          <button type="button" onclick="toggleRight()" class="btn-ghost btn-sm">✕</button>
+          <button type="button" onclick="toggleRight()" class="btn-ghost btn-sm"
+                  title="收起右侧信息栏">✕ 收起</button>
         </div>
       </div>
 
@@ -177,9 +178,9 @@
 
       <!-- 港口 -->
       {% set pcount = sidebar.ports|length %}
-      <details open class="border border-gray-200 rounded-md">
-        <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between">
-          <span>港口 <span class="text-gray-400 font-normal">({{ pcount }})</span></span>
+      <details id="sec-ports" class="border border-gray-200 rounded-md">
+        <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between items-center hover:bg-gray-50 rounded-md">
+          <span><span class="sec-arrow inline-block w-4 text-gray-400">▸</span>港口 <span class="text-gray-400 font-normal">({{ pcount }})</span></span>
           <button type="button" class="btn-ghost btn-sm"
                   onclick="event.preventDefault();event.stopPropagation();openMasterModal('ports')"
                   title="新增港口">+</button>
@@ -205,9 +206,9 @@
       </details>
 
       <!-- 船舶 -->
-      <details class="border border-gray-200 rounded-md">
-        <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between">
-          <span>船舶 <span class="text-gray-400 font-normal">({{ sidebar.vessels|length }})</span></span>
+      <details id="sec-vessels" class="border border-gray-200 rounded-md">
+        <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between items-center hover:bg-gray-50 rounded-md">
+          <span><span class="sec-arrow inline-block w-4 text-gray-400">▸</span>船舶 <span class="text-gray-400 font-normal">({{ sidebar.vessels|length }})</span></span>
           <button type="button" class="btn-ghost btn-sm"
                   onclick="event.preventDefault();event.stopPropagation();openMasterModal('vessels')"
                   title="新增船舶">+</button>
@@ -229,9 +230,9 @@
       </details>
 
       <!-- 货种 -->
-      <details class="border border-gray-200 rounded-md">
-        <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between">
-          <span>货种 <span class="text-gray-400 font-normal">({{ sidebar.cargos|length }})</span></span>
+      <details id="sec-cargos" class="border border-gray-200 rounded-md">
+        <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between items-center hover:bg-gray-50 rounded-md">
+          <span><span class="sec-arrow inline-block w-4 text-gray-400">▸</span>货种 <span class="text-gray-400 font-normal">({{ sidebar.cargos|length }})</span></span>
           <button type="button" class="btn-ghost btn-sm"
                   onclick="event.preventDefault();event.stopPropagation();openMasterModal('cargos')"
                   title="新增货种">+</button>
@@ -298,7 +299,38 @@ function applyLayout() {
     rp.style.width = rightOpen ? '320px' : '0';
     rp.style.overflow = rightOpen ? 'auto' : 'hidden';
   }
+  // 顶栏按钮随状态变文案，避免「不知道点开会怎样」
+  const rbtn = document.getElementById('right-toggle');
+  if (rbtn) {
+    rbtn.textContent = rightOpen ? '▶ 收起主数据与行情' : '◀ 展开主数据与行情';
+    rbtn.title = rightOpen ? '收起右侧信息栏' : '展开右侧信息栏（行情 + 主数据速查）';
+  }
 }
+
+/* ============ 右栏分区折叠：状态持久化 ============
+   港口/船舶/货种三段的展开收起记在 localStorage，刷新与换页都保持；
+   默认全收起（不再写死 <details open>）。 */
+const SEC_IDS = ['sec-ports', 'sec-vessels', 'sec-cargos'];
+function syncSection(el) {
+  const ar = el.querySelector('.sec-arrow');
+  if (ar) ar.textContent = el.open ? '▾' : '▸';
+}
+function applySections() {
+  for (const id of SEC_IDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.open = localStorage.getItem('ce_sec_' + id) === '1';
+    syncSection(el);
+  }
+}
+document.addEventListener('toggle', e => {
+  const el = e.target;
+  if (el instanceof HTMLDetailsElement && el.id.indexOf('sec-') === 0) {
+    localStorage.setItem('ce_sec_' + el.id, el.open ? '1' : '0');
+    syncSection(el);
+  }
+}, true);
+applySections();
 function toggleNav() {
   const c = localStorage.getItem('ce_nav_collapsed') === '1';
   localStorage.setItem('ce_nav_collapsed', c ? '0' : '1');
