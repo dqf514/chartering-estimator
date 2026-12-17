@@ -109,6 +109,34 @@ async def _on_redirect(request, _exc):
     return RedirectResponse("/login", status_code=303)
 
 
+class _Forbidden(Exception):
+    """已登录但权限不够。"""
+
+
+@app.exception_handler(_Forbidden)
+async def _on_forbidden(request, _exc):
+    # 浏览器页面导航带 Accept: text/html → 送回首页；
+    # fetch/表单 JSON 调用 → 403，前端能拿到可读的 msg。
+    if "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse("/", status_code=303)
+    return JSONResponse(
+        {"ok": False, "error": "需要管理员权限", "msg": "需要管理员权限"},
+        status_code=403,
+    )
+
+
+def require_admin(request: Request) -> models.User:
+    """返回当前登录的管理员用户。
+
+    未登录 → 303 到 /login；已登录但非管理员 → _Forbidden。
+    主数据**不**走这里 —— 按产品要求全账户共享维护。
+    """
+    u = require_user(request)
+    if not u.is_admin:
+        raise _Forbidden()
+    return u
+
+
 def _sidebar_data() -> dict:
     """右侧栏数据：行情参考（读缓存，不阻塞页面）+ 主数据速查列表。
 
@@ -502,6 +530,11 @@ def voyage_save(request: Request, vid: int, payload: str = Form(...)):
             return RedirectResponse("/voyages", status_code=303)
         if "name" in data:
             v.name = str(data["name"])[:200]
+        # 下拉里自由输入的新港口/货种先登记进主数据（空壳，标「待维护」），
+        # 否则按名字精确匹配的计算会静默按 0 处理。
+        repo.ensure_master_rows(
+            db, data.get("cargo_lines", []), data.get("port_calls", [])
+        )
         repo.save_voyage_detail(
             db, v,
             cargo_lines=data.get("cargo_lines", []),
@@ -707,9 +740,7 @@ def navi_update(request: Request, payload: str = Form(...)):
 
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request):
-    u = _user(request)
-    if u is None:
-        return RedirectResponse("/login", status_code=303)
+    require_admin(request)
     with database.session_scope() as db:
         providers = llm_admin.list_providers(db)
         masked = [(p, llm_admin.to_config(p).masked_key) for p in providers]
@@ -742,9 +773,7 @@ def llm_add(
     provider_type: str = Form("azure"),
     sort_order: int = Form(0),
 ):
-    u = _user(request)
-    if u is None:
-        return RedirectResponse("/login", status_code=303)
+    require_admin(request)
     with database.session_scope() as db:
         db.add(
             models.LLMProvider(
@@ -775,9 +804,7 @@ def llm_update(
     api_key: str = Form(""),
     is_active: str = Form("1"),
 ):
-    u = _user(request)
-    if u is None:
-        return RedirectResponse("/login", status_code=303)
+    require_admin(request)
     with database.session_scope() as db:
         p = db.get(models.LLMProvider, pid)
         if p is None:
@@ -797,9 +824,7 @@ def llm_update(
 
 @app.post("/settings/llm/{pid}/default")
 def llm_default(request: Request, pid: int):
-    u = _user(request)
-    if u is None:
-        return RedirectResponse("/login", status_code=303)
+    require_admin(request)
     with database.session_scope() as db:
         for p in db.scalars(select(models.LLMProvider)):
             p.is_default = p.id == pid
@@ -808,9 +833,7 @@ def llm_default(request: Request, pid: int):
 
 @app.post("/settings/llm/{pid}/delete")
 def llm_delete(request: Request, pid: int):
-    u = _user(request)
-    if u is None:
-        return RedirectResponse("/login", status_code=303)
+    require_admin(request)
     with database.session_scope() as db:
         p = db.get(models.LLMProvider, pid)
         if p:
@@ -821,9 +844,7 @@ def llm_delete(request: Request, pid: int):
 @app.post("/api/llm/{pid}/test")
 def llm_test(request: Request, pid: int):
     """连通测试。返回 JSON 供前端显示。"""
-    u = _user(request)
-    if u is None:
-        return JSONResponse({"ok": False, "msg": "未登录"}, status_code=401)
+    require_admin(request)
     with database.session_scope() as db:
         p = db.get(models.LLMProvider, pid)
         if p is None:
@@ -842,9 +863,7 @@ def llm_test(request: Request, pid: int):
 
 @app.post("/settings/github")
 def github_setting(request: Request, github_repo: str = Form("")):
-    u = _user(request)
-    if u is None:
-        return RedirectResponse("/login", status_code=303)
+    require_admin(request)
     fbmod.set_setting("github_repo", github_repo.strip())
     return RedirectResponse("/settings", status_code=303)
 
@@ -970,9 +989,7 @@ async def feedback_new(request: Request):
 
 @app.post("/feedback/{fid}/review")
 def feedback_review(request: Request, fid: int, status: str = Form(...), note: str = Form("")):
-    u = _user(request)
-    if u is None:
-        return RedirectResponse("/login", status_code=303)
+    require_admin(request)
     with database.session_scope() as db:
         fbmod.review(db, fid, status, note)
     return RedirectResponse("/feedback", status_code=303)
@@ -980,9 +997,7 @@ def feedback_review(request: Request, fid: int, status: str = Form(...), note: s
 
 @app.post("/feedback/{fid}/push")
 def feedback_push(request: Request, fid: int):
-    u = _user(request)
-    if u is None:
-        return RedirectResponse("/login", status_code=303)
+    require_admin(request)
     ok, msg = fbmod.push_to_github(fid)
     return {"ok": ok, "msg": msg}
 

@@ -233,49 +233,75 @@
 </div>
 </form>
 
-<!-- ===== 粘贴识别 + AI 分析 ===== -->
-<div class="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-4">
+{% if history %}
+<div class="card mt-4">
+  <div class="section-title">我的报价历史</div>
+  <table class="w-full">
+    <thead><tr>
+      <th class="th">时间</th><th class="th">航线</th><th class="th num">建议报价</th>
+      <th class="th num">盈亏平衡</th><th class="th num">TCE</th>
+    </tr></thead>
+    <tbody>
+    {% for h in history %}
+    <tr>
+      <td class="td text-gray-500 text-xs">{{ h.created_at[:16].replace('T',' ') }}</td>
+      <td class="td">{{ h.voyage_name }}</td>
+      <td class="td num font-medium">{{ "%.2f"|format(h.suggested) }}</td>
+      <td class="td num text-gray-500">{{ "%.2f"|format(h.breakeven) }}</td>
+      <td class="td num text-gray-500">{{ "{:,.0f}".format(h.tce) }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 
-  <div class="card">
-    <div class="section-title">粘贴识别货源</div>
-    <textarea id="paste-box" rows="4" class="input font-mono text-xs"
-              placeholder="从邮件/微信复制原文粘贴到这里，AI 自动抽取货种/吨数/运价/港口"></textarea>
-    <div class="flex gap-2 mt-2">
-      <input id="parse-hint" class="input flex-1" placeholder="可选补充说明">
-      <button class="btn-primary" type="button" onclick="doParse()">识别</button>
-      <button class="btn-ghost" type="button" onclick="clearParse()">清空</button>
-    </div>
-    <div id="parse-result" class="mt-3"></div>
-  </div>
+{% endblock %}
 
-  <div class="card">
-    <div class="flex items-center justify-between mb-2">
-      <div class="section-title mb-0">AI 经验分析</div>
-      <div class="flex items-center gap-2">
-        <span id="ai-status" class="text-xs text-gray-400"></span>
-        <button class="btn-ghost btn-sm" type="button" onclick="runAi()" id="ai-btn">运行分析</button>
-      </div>
-    </div>
-    <p class="text-xs text-gray-400 mb-3">
-      判断各港装卸率、船龄折价、市场运价区间与地缘风险。
-      <b>建议只供确认，不参与报价计算</b>。本地模型约需 30~60 秒。
-    </p>
-    <div id="ai-result">
-      {% if intel.ai_error %}
-      <div class="p-2.5 bg-amber-50 rounded text-xs text-amber-800">
-        AI 未启用：{{ intel.ai_error }} · <a href="/settings" class="underline">去设置</a>
-      </div>
-      {% else %}
-      <p class="text-xs text-gray-400">点击「运行分析」生成建议。</p>
-      {% endif %}
-    </div>
+{# ===== 参考工具：不占主区篇幅，收进右侧栏，点击弹出 ===== #}
+{% block sidebar_extra %}
+<div class="pt-1 border-t border-gray-200">
+  <div class="text-xs font-medium text-gray-500 mb-2">参考工具</div>
+  <div class="grid grid-cols-2 gap-1.5">
+    <button type="button" class="btn-ghost btn-sm" onclick="openTool('paste')">📋 粘贴识别</button>
+    <button type="button" class="btn-ghost btn-sm" onclick="openTool('ai')">🤖 AI 分析</button>
+    <button type="button" class="btn-ghost btn-sm" onclick="openTool('fetch')">📡 取数结果</button>
+    <button type="button" class="btn-ghost btn-sm" onclick="openTool('sources')">📎 来源清单</button>
   </div>
+  <p class="text-xs text-gray-400 mt-1.5">参考工具不参与报价计算，用完即关。</p>
 </div>
 
-<!-- ===== 自动取数 ===== -->
-<div class="card mt-4">
-  <div class="section-title">
-    自动取数 ·
+{# 弹窗内容放在 <template> 里：不渲染进文档树，弹出来时不会有重复 id #}
+<template id="tool-paste">
+  <textarea id="paste-box" rows="5" class="input font-mono text-xs"
+            placeholder="从邮件/微信复制原文粘贴到这里，AI 自动抽取货种/吨数/运价/港口"></textarea>
+  <div class="flex gap-2 mt-2">
+    <input id="parse-hint" class="input flex-1" placeholder="可选补充说明">
+    <button class="btn-primary" type="button" onclick="doParse()">识别</button>
+    <button class="btn-ghost" type="button" onclick="clearParse()">清空</button>
+  </div>
+  <div id="parse-result" class="mt-3"></div>
+</template>
+
+<template id="tool-ai">
+  <p class="text-xs text-gray-400 mb-3">
+    判断各港装卸率、船龄折价、市场运价区间与地缘风险。
+    <b>建议只供确认，不参与报价计算</b>。本地模型约需 30~60 秒。
+  </p>
+  <div id="ai-result">
+    {% if intel.ai_error %}
+    <div class="p-2.5 bg-amber-50 rounded text-xs text-amber-800">
+      AI 未启用：{{ intel.ai_error }} · <a href="/settings" class="underline">去设置</a>
+    </div>
+    {% else %}
+    <p class="text-xs text-gray-400">点击下方「运行分析」生成建议。</p>
+    {% endif %}
+  </div>
+</template>
+
+<template id="tool-fetch">
+  <div class="text-xs text-gray-500 mb-2">
+    本次报价自动取数 ·
     <span class="chip-ok">{{ intel.fetched_count }} 项实测</span>
     <span class="chip-bad ml-1">{{ intel.failed_count }} 项缺口</span>
   </div>
@@ -308,11 +334,9 @@
     </tbody>
   </table>
   </div>
-</div>
+</template>
 
-<!-- ===== 来源清单 ===== -->
-<div class="card mt-4">
-  <div class="section-title">数字来源清单</div>
+<template id="tool-sources">
   <div class="overflow-x-auto">
   <table class="w-full">
     <thead><tr>
@@ -341,31 +365,7 @@
     </tbody>
   </table>
   </div>
-</div>
-
-{% if history %}
-<div class="card mt-4">
-  <div class="section-title">我的报价历史</div>
-  <table class="w-full">
-    <thead><tr>
-      <th class="th">时间</th><th class="th">航线</th><th class="th num">建议报价</th>
-      <th class="th num">盈亏平衡</th><th class="th num">TCE</th>
-    </tr></thead>
-    <tbody>
-    {% for h in history %}
-    <tr>
-      <td class="td text-gray-500 text-xs">{{ h.created_at[:16].replace('T',' ') }}</td>
-      <td class="td">{{ h.voyage_name }}</td>
-      <td class="td num font-medium">{{ "%.2f"|format(h.suggested) }}</td>
-      <td class="td num text-gray-500">{{ "%.2f"|format(h.breakeven) }}</td>
-      <td class="td num text-gray-500">{{ "{:,.0f}".format(h.tce) }}</td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% endif %}
-
+</template>
 {% endblock %}
 
 {% block scripts %}
@@ -375,6 +375,24 @@ function toggleIntel(btn) {
   el.value = el.value === '1' ? '0' : '1';
   btn.textContent = el.value === '1' ? '不取数快算' : '含取数计算';
   btn.closest('form').submit();
+}
+
+/* 参考工具弹窗：内容在 <template> 里，打开时拷进弹层，避免重复 id */
+const TOOL_META = {
+  paste:   {title: '粘贴识别货源', footer: ''},
+  ai:      {title: 'AI 经验分析',
+            footer: '<span id="ai-status" class="text-xs text-gray-400 mr-auto self-center"></span>'
+                  + '<button class="btn-ghost" type="button" onclick="closeModal()">关闭</button>'
+                  + '<button class="btn-primary" id="ai-btn" type="button" onclick="runAi()">运行分析</button>'},
+  fetch:   {title: '自动取数结果', footer: ''},
+  sources: {title: '数字来源清单', footer: ''},
+};
+const TOOL_CLOSE = '<button class="btn-ghost" type="button" onclick="closeModal()">关闭</button>';
+
+function openTool(key) {
+  const m = TOOL_META[key];
+  const html = document.getElementById('tool-' + key).innerHTML;
+  openModal(m.title, html, m.footer || TOOL_CLOSE);
 }
 
 async function doParse() {

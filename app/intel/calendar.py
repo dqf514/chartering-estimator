@@ -39,6 +39,28 @@ PORT_COUNTRY_FALLBACK: dict[str, str] = {
 
 _cached_country_map: Optional[dict[str, str]] = None
 
+# 主数据的 country 字段允许填英文国名（用户在界面上看到的就是国名），
+# 而 nager.at 假期接口要 ISO alpha-2 —— 在这里统一转换。
+COUNTRY_NAME_TO_CC: dict[str, str] = {
+    "CHINA": "CN", "NIGERIA": "NG", "SOUTH AFRICA": "ZA", "SINGAPORE": "SG",
+    "INDONESIA": "ID", "UNITED STATES": "US", "USA": "US", "MALAYSIA": "MY",
+    "AUSTRALIA": "AU", "BRAZIL": "BR", "NETHERLANDS": "NL", "BELGIUM": "BE",
+    "CANADA": "CA", "UNITED ARAB EMIRATES": "AE", "UAE": "AE", "JAPAN": "JP",
+    "KOREA": "KR", "SOUTH KOREA": "KR", "INDIA": "IN", "TURKEY": "TR",
+    "GREECE": "GR", "NORWAY": "NO", "PANAMA": "PA", "LIBERIA": "LR",
+    "MARSHALL ISLANDS": "MH", "MALTA": "MT", "CYPRUS": "CY", "BAHAMAS": "BS",
+}
+
+
+def _to_cc(raw: str) -> str:
+    """country 字段 → alpha-2。已是两位代码原样用；英文国名查表；都不认识就大写返回。"""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if len(s) == 2:
+        return s.upper()
+    return COUNTRY_NAME_TO_CC.get(s.upper(), s.upper())
+
 
 def port_country_map() -> dict[str, str]:
     """港口→国家代码，数据库优先，兜底常量合并。"""
@@ -55,7 +77,7 @@ def port_country_map() -> dict[str, str]:
         with database.session_scope() as db:
             for p in db.scalars(select(models.Port)):
                 if p.name and p.country:
-                    merged[p.name.strip().lower()] = p.country.strip().upper()
+                    merged[p.name.strip().lower()] = _to_cc(p.country)
     except Exception:  # noqa: BLE001  数据库未初始化时只用兜底
         pass
 

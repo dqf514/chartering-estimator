@@ -242,6 +242,53 @@ def save_voyage_detail(
     db.flush()
 
 
+AUTO_ADD_REMARK = "航线输入自动加入，待维护"
+
+
+def ensure_master_rows(
+    db: Session,
+    cargo_lines: list[dict],
+    port_calls: list[dict],
+) -> dict[str, list[str]]:
+    """把航线录入时新输入的港口/货种自动登记进主数据。
+
+    下拉框允许自由输入。若不入库，按名字做精确匹配的计算会找不到
+    装卸率/等泊/默认运价而静默按 0 处理 —— 先登记空壳（remark 标「待维护」），
+    用户有时间再补经验值。匹配不区分大小写；命中已归档记录时恢复而非重复建。
+
+    返回 {"ports": [...新登记名], "cargos": [...]}，供调用方提示。
+    """
+    known_ports = {p.name.strip().lower(): p for p in db.scalars(select(models.Port))}
+    known_cargos = {c.name.strip().lower(): c for c in db.scalars(select(models.CargoType))}
+    added: dict[str, list[str]] = {"ports": [], "cargos": []}
+
+    def touch(kind: str, raw) -> None:
+        name = str(raw or "").strip()
+        if not name:
+            return
+        key = name.lower()
+        table = known_ports if kind == "ports" else known_cargos
+        model = models.Port if kind == "ports" else models.CargoType
+        existing = table.get(key)
+        if existing is not None:
+            if getattr(existing, "is_archived", False):
+                existing.is_archived = False  # 又用它了，说明还要 —— 恢复
+            return
+        row = model(name=name, remark=AUTO_ADD_REMARK)
+        db.add(row)
+        db.flush()
+        table[key] = row
+        added[kind].append(name)
+
+    for cl in cargo_lines or []:
+        touch("cargos", cl.get("cargo"))
+        touch("ports", cl.get("load_port"))
+        touch("ports", cl.get("disch_port"))
+    for pc in port_calls or []:
+        touch("ports", pc.get("name"))
+    return added
+
+
 def _f(v, default: float = 0.0) -> float:
     try:
         if v is None or v == "":

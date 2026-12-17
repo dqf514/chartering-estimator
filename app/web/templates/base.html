@@ -75,9 +75,11 @@
       <a href="/feedback" class="nav-link {% if request.url.path.startswith('/feedback') %}nav-active{% endif %}" title="反馈队列">
         <span class="w-5 text-center">✉</span><span class="nav-label">反馈队列</span>
       </a>
+      {% if user.is_admin %}
       <a href="/settings" class="nav-link {% if request.url.path.startswith('/settings') %}nav-active{% endif %}" title="设置">
         <span class="w-5 text-center">⚙</span><span class="nav-label">设置</span>
       </a>
+      {% endif %}
     </div>
 
     <div class="border-t border-gray-200 p-2 shrink-0">
@@ -331,7 +333,7 @@ function esc(s) {
 /* ============ 主数据弹窗维护 ============ */
 const MASTER_SCHEMA = {
   ports: [
-    ['name','港口名','text'], ['country','国家代码','text'],
+    ['name','港口名','text'], ['country','国家(英文)','text'],
     ['load_rate','装率(吨/天)','number'], ['discharge_rate','卸率(吨/天)','number'],
     ['default_waiting','默认等泊(天)','number'], ['default_da','默认装卸费($)','number'],
     ['default_distance','默认航距(nm)','number'], ['latitude','纬度','number'],

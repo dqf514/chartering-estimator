@@ -339,6 +339,113 @@ def test_archive_and_permissions():
         check("普通账户可改共享主数据", db.get(models.Port, port.id).load_rate == 5555)
 
 
+def test_master_autoadd():
+    print("\n[主数据自动登记]")
+    from sqlalchemy import select
+
+    from app import db as database, models, repo
+
+    database.init_db()
+    with database.session_scope() as db:
+        added = repo.ensure_master_rows(
+            db,
+            cargo_lines=[
+                {"cargo": "nickel ore", "load_port": "Taboneo", "disch_port": "Taboneo"},
+            ],
+            port_calls=[{"name": "taboneo"}],  # 与上面大小写不同，不应重复建
+        )
+        check("新港口自动登记", added["ports"] == ["Taboneo"], str(added))
+        check("新货种自动登记", added["cargos"] == ["nickel ore"], str(added))
+
+        p = db.scalar(select(models.Port).where(models.Port.name == "Taboneo"))
+        check("自动登记标记待维护", p is not None and "待维护" in (p.remark or ""),
+              p.remark if p else "缺失")
+
+        # 大小写不同的重复输入不再建
+        added2 = repo.ensure_master_rows(
+            db, [{"cargo": "Nickel Ore", "load_port": "TABONEO"}], [])
+        check("大小写不同不重复登记", added2["ports"] == [] and added2["cargos"] == [],
+              str(added2))
+        cnt = len(list(db.scalars(
+            select(models.Port).where(models.Port.name.ilike("taboneo")))))
+        check("库里只有一条 Taboneo", cnt == 1, f"{cnt} 条")
+
+    # 归档后再输入 → 恢复而不是新建重复记录
+    with database.session_scope() as db:
+        db.scalar(select(models.Port).where(models.Port.name == "Taboneo")).is_archived = True
+    with database.session_scope() as db:
+        added3 = repo.ensure_master_rows(db, [{"load_port": "Taboneo"}], [])
+        p = db.scalar(select(models.Port).where(models.Port.name == "Taboneo"))
+        check("归档港口再输入被恢复", added3["ports"] == [] and p is not None
+              and not p.is_archived, str(added3))
+
+
+def test_admin_gates():
+    print("\n[管理员权限边界]")
+    from fastapi.testclient import TestClient
+
+    from app import auth, db as database, feedback as fbmod, models
+    from app.web.server import app
+
+    # 临时库在先前用例里已有用户，ensure_admin 不会再建 admin —— 显式造一个管理员
+    with database.session_scope() as db:
+        if auth.get_user(db, "boss") is None:
+            auth.create_user(db, "boss", "boss1234", is_admin=True)
+        f = fbmod.create_feedback(db, title="权限测试", description="验证评审门槛")
+        fid = f.id
+
+    html = {"Accept": "text/html,application/xhtml+xml"}
+    with TestClient(app) as client:
+        client.post("/register", data={"username": "plain_u", "password": "pw1234"},
+                    follow_redirects=False)
+
+        # 1) 普通用户：/settings 被送回首页（浏览器导航）
+        r = client.get("/settings", headers=html, follow_redirects=False)
+        check("普通用户访问 /settings 被重定向", r.status_code == 303
+              and r.headers.get("location") == "/", f"{r.status_code} {r.headers.get('location')}")
+
+        # 2) 普通用户：JSON 调用返回 403
+        r = client.post(f"/feedback/{fid}/review", data={"status": "accepted"},
+                        follow_redirects=False)
+        check("普通用户评审反馈被拒 403", r.status_code == 403, str(r.status_code))
+        r = client.post("/api/llm/999/test", follow_redirects=False)
+        check("普通用户测 LLM 被拒 403", r.status_code == 403, str(r.status_code))
+        r = client.post("/settings/llm/add",
+                        data={"name": "x", "endpoint": "http://x", "deployment": "y"},
+                        follow_redirects=False)
+        check("普通用户加 LLM 被拒 403", r.status_code == 403, str(r.status_code))
+
+        # 3) 主数据不受影响 —— 全员可维护
+        r = client.get("/master", headers=html, follow_redirects=False)
+        check("普通用户仍可访问主数据页", r.status_code == 200, str(r.status_code))
+
+        # 4) 反馈页普通用户可见，但看不到评审按钮
+        r = client.get("/feedback", headers=html)
+        check("普通用户看得到反馈队列", "权限测试" in r.text)
+        # 注意「已采纳」筛选按钮里含「采纳」子串，要匹配完整按钮标签
+        check("普通用户看不到采纳按钮",
+              ">采纳</button>" not in r.text and "评审仅管理员" in r.text,
+              f"按钮出现={'>采纳</button>' in r.text} 提示出现={'评审仅管理员' in r.text}")
+
+        # 5) 切到管理员
+        client.post("/logout", follow_redirects=False)
+        r = client.post("/login", data={"username": "boss", "password": "boss1234"},
+                        follow_redirects=False)
+        check("管理员登录成功", r.status_code == 303 and r.headers.get("location") == "/",
+              f"{r.status_code} {r.headers.get('location')}")
+        r = client.get("/settings", headers=html, follow_redirects=False)
+        check("管理员可访问 /settings", r.status_code == 200, str(r.status_code))
+        r = client.post(f"/feedback/{fid}/review", data={"status": "accepted", "note": "OK"},
+                        follow_redirects=False)
+        check("管理员可评审反馈", r.status_code == 303
+              and r.headers.get("location") == "/feedback",
+              f"{r.status_code} {r.headers.get('location')}")
+
+    with database.session_scope() as db:
+        got = db.get(models.Feedback, fid)
+        check("评审确实落库", got.status == "accepted", got.status)
+
+
 def main() -> int:
     print("=" * 70)
     print("第二轮改造回归测试")
@@ -354,6 +461,8 @@ def main() -> int:
     test_parse_filtering()
     test_feedback()
     test_archive_and_permissions()
+    test_master_autoadd()
+    test_admin_gates()
 
     print("\n" + "=" * 70)
     print(f"通过 {len(PASS)} 项，失败 {len(FAIL)} 项")

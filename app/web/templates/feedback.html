@@ -90,6 +90,7 @@
             {% endif %}
           </div>
 
+          {% if user.is_admin %}
           <div class="flex flex-col gap-1.5">
             {% if f.status == 'pending' %}
             <form method="post" action="/feedback/{{ f.id }}/review" class="inline">
@@ -104,6 +105,11 @@
             <button class="btn-ghost btn-sm" type="button"
                     onclick="pushIssue({{ f.id }}, this)">推 GitHub</button>
           </div>
+          {% else %}
+          <div class="text-xs text-gray-400 whitespace-nowrap">
+            {% if f.status == 'pending' %}待评审（评审仅管理员）{% else %}{{ f.status }}{% endif %}
+          </div>
+          {% endif %}
         </div>
       </div>
       {% endfor %}
