@@ -186,8 +186,10 @@
   }
 </style>
 </head>
-{# 画布压深一档，白色面板才读得出是「窗口」而不是网页色块 #}
-<body class="bg-gray-100 text-gray-800">
+{# 画布压深一档，白色面板才读得出是「窗口」而不是网页色块。
+   data-voyage-id 给工作台的自动保存用（静态 JS 里不放模板语法） #}
+<body class="bg-gray-100 text-gray-800"
+      {% if current is defined and current %}data-voyage-id="{{ current.id }}"{% endif %}>
 
 {% if user %}
 <div id="app-shell" class="flex h-screen overflow-hidden">

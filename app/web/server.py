@@ -1208,6 +1208,11 @@ async def api_voyage_live(request: Request, vid: int):
         "seq": seq,
         "saved_at": datetime.now().strftime("%H:%M:%S"),
         "name": v.name,
+        # 换了船，顶栏那行船名要跟着变 —— 否则数字变了船名没变，看着像出错
+        "vessel_label": (
+            f"{pyd.vessel.name} · {pyd.vessel.dwt:,.0f} DWT · {pyd.vessel.built_year} 年建造"
+            if v.vessel_id else "未绑定船舶（用默认参数）"
+        ),
         "results": templates.get_template("_wb_results.html").render(**ctx),
         "alerts": templates.get_template("_wb_alerts.html").render(**ctx),
         "legs": templates.get_template("_wb_legs.html").render(**ctx),
