@@ -110,7 +110,9 @@
     <button class="btn-primary" type="submit" id="recalc-btn">重算报价</button>
     <button class="btn-ghost" type="button" onclick="toggleIntel(this)">不取数快算</button>
     <button class="btn-ghost inline-flex items-center gap-1.5" type="button" onclick="window.print()" aria-label="打印报价单"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>打印</button>
-    <a class="btn-ghost inline-flex items-center gap-1.5"
+    {# 导出的参数由 JS 按当前输入框拼（见 syncExportLink）：
+       屏幕上一个价、发出去另一个价，是这工具最不能出的错 #}
+    <a class="btn-ghost inline-flex items-center gap-1.5" id="export-link"
        href="/quote/export?voyage_id={{ current.id }}">导出 CSV</a>
     <span class="text-xs text-gray-500 ml-auto hidden xl:inline">CSV 可直接用 Excel 打开</span>
   </div>
@@ -504,6 +506,20 @@
 
 {% block scripts %}
 <script>
+/* 导出必须按当前输入框的参数走。以前只带 voyage_id，服务端读的是库里存的
+   利润率 —— 把利润率调到 15 重算完再导出，发出去的是按 8% 算的表。 */
+function syncExportLink() {
+  const a = document.getElementById('export-link');
+  if (!a) return;
+  const form = document.querySelector('form[action="/quote"]');
+  const p = new URLSearchParams({voyage_id: '{{ current.id }}'});
+  for (const name of ['target_margin', 'band', 'fo_price', 'do_price']) {
+    const el = form.querySelector(`[name="${name}"]`);
+    if (el && el.value !== '') p.set(name, el.value);
+  }
+  a.href = '/quote/export?' + p.toString();
+}
+
 /* 反馈 #12.6 的防连点。
    注意：禁用必须挂在 form 的 submit 事件上，不能写在按钮的 onclick 里 ——
    在 onclick 里把提交按钮 disabled 掉，浏览器会连这次提交一起取消，
@@ -517,6 +533,15 @@
     const btn = document.getElementById('recalc-btn');
     if (btn) btn.textContent = '重算中…';
   });
+})();
+
+/* 输入一变就同步导出链接，保证导出的就是屏幕上这个价 */
+(function () {
+  const form = document.querySelector('form[action="/quote"]');
+  if (!form) return;
+  form.addEventListener('input', syncExportLink);
+  form.addEventListener('change', syncExportLink);
+  syncExportLink();
 })();
 
 /* ===== 提示浮窗：可拖动、可关闭、有更新才重弹 =====

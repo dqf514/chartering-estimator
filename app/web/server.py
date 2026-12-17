@@ -386,6 +386,47 @@ def logout(request: Request):
 # ------------------------------------------------------------ 报价
 
 
+def _extra_warnings(pyd, res, voyage_orm) -> list[str]:
+    """报价之外还要补的告警：舱容超限、主数据缺口。
+
+    首屏、整页重算、导出、自动重算四个渲染点**必须调同一个**。
+    少调一处的话，那条告警就只在部分页面出现 —— 而缺告警的那一处
+    恰好是用户要发给客户的（导出），等于没有。
+    """
+    out = list(_capacity_warnings(pyd, res))
+    out.extend(_calc_gaps(pyd, voyage_orm))
+    return out
+
+
+def _apply_cached_bunker(pyd) -> bool:
+    """只吃缓存、绝不联网：把已抓到的实测油价套到加油港上。
+
+    首屏 index() 走的是 run_quote(with_intel=True, intel_stale=True)，
+    会用上缓存里的实测 VLSFO。导出与自动重算如果干脆 with_intel=False，
+    算出来的就是模板价 —— 用户敲第一个字或点一下导出，报价就跳一次，
+    而且往便宜的方向跳，一趟一千多吨的航次差价能到几十万美元。
+
+    几条路必须用同一个油价来源。这里直接读缓存：intel_stale=True 在缓存
+    缺失时仍会联网（每个源最长 75 秒），编辑与导出等不起。
+    """
+    from app.intel.sources import cache_get
+
+    changed = False
+    new_stops = []
+    for name, price in pyd.bunkers.fo_stops:
+        key = "bunker_" + name.strip().lower().replace(" ", "-")
+        c = cache_get(key, allow_stale=True)
+        val = c.get("value") if c else None
+        if isinstance(val, (int, float)) and abs(float(val) - price) > 0.01:
+            new_stops.append((name, float(val)))
+            changed = True
+        else:
+            new_stops.append((name, price))
+    if changed:
+        pyd.bunkers.fo_stops = new_stops
+    return changed
+
+
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request, voyage_id: str = ""):
     u = _user(request)
@@ -424,8 +465,7 @@ def index(request: Request, voyage_id: str = ""):
     )
 
     # 反馈 #10：舱容与主数据缺口显式化；装卸率敏感性随页给出
-    quote.warnings.extend(_capacity_warnings(pyd, res))
-    quote.warnings.extend(_calc_gaps(pyd, target))
+    quote.warnings.extend(_extra_warnings(pyd, res, target))
     sensitivity = rate_sensitivity(pyd, fixes)
 
     return templates.TemplateResponse(
@@ -586,8 +626,7 @@ def post_quote(
         with_ai=False,   # 同上：AI 分析走按需触发，不卡在表单提交里
     )
 
-    quote.warnings.extend(_capacity_warnings(pyd, res))
-    quote.warnings.extend(_calc_gaps(pyd, target))
+    quote.warnings.extend(_extra_warnings(pyd, res, target))
     sensitivity = rate_sensitivity(pyd, fixes)
 
     quote_no = quote_no.strip()
@@ -656,8 +695,21 @@ def post_quote(
 
 
 @app.get("/quote/export")
-def quote_export(request: Request, voyage_id: int = 0):
-    """反馈 #11：报价单导出 CSV（Excel 可直接打开，带 BOM 防中文乱码）。"""
+def quote_export(
+    request: Request,
+    voyage_id: int = 0,
+    target_margin: Optional[float] = None,
+    band: Optional[float] = None,
+    fo_price: Optional[float] = None,
+    do_price: Optional[float] = None,
+):
+    """反馈 #11：报价单导出 CSV（Excel 可直接打开，带 BOM 防中文乱码）。
+
+    利润率/波段/油价由页面上的输入框带过来。以前这里只读库里存的默认值，
+    于是出现「屏幕上一个价、客户收到另一个价」：把利润率调到 15 重算完再导出，
+    发出去的是按 8% 算的表，而且没有任何提示。
+    没带参数时（无 JS、或直接敲 URL）才退回航线默认值。
+    """
     u = _user(request)
     if u is None:
         return RedirectResponse("/login", status_code=303)
@@ -669,13 +721,23 @@ def quote_export(request: Request, voyage_id: int = 0):
         v = next((x for x in vs if x.id == voyage_id), vs[0])
         pyd = repo.voyage_to_pydantic(v, db)
         fixes = repo.fixes_from(v)
-        pin = PricingInput(
-            target_margin_pct=v.target_margin_pct, band_pct=v.band_pct
-        )
+        margin = target_margin if target_margin is not None else v.target_margin_pct
+        band_pct = band if band is not None else v.band_pct
+
+    # 反馈 #10.6：FO/DO 分开覆盖，留空 = 不覆盖
+    if fo_price and fo_price > 0:
+        pyd.bunkers.fo_stops = [(n, fo_price) for n, _ in pyd.bunkers.fo_stops]
+    if do_price and do_price > 0:
+        pyd.bunkers.do_stops = [(n, do_price) for n, _ in pyd.bunkers.do_stops]
+    if not (fo_price and fo_price > 0):
+        # 与首屏同源：缓存里的实测油价，不联网
+        _apply_cached_bunker(pyd)
 
     res, quote, _intel = run_quote(
-        pyd, fixes, pin, with_intel=False, with_ai=False
+        pyd, fixes, PricingInput(target_margin_pct=margin, band_pct=band_pct),
+        with_intel=False, with_ai=False,
     )
+    quote.warnings.extend(_extra_warnings(pyd, res, v))
 
     import csv
     import io
