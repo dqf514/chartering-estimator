@@ -449,6 +449,55 @@ def test_recalc_submits():
     check("提交时才改文案为「重算中…」", "重算中…" in tpl)
 
 
+def test_saves_before_recalc_see_fresh_rows():
+    """自动保存后必须读到刚写进去的行。
+
+    save_voyage_detail 是整表删除重建，删完再插之后会话里的
+    v.port_calls 还是旧集合。不在 _apply_voyage_payload 里 expire，
+    「存完立刻重算」就会用改动前的数据算出一套看着正常的数 —— 不报错，
+    这正是报价工具最不能出的那种错。
+    """
+    print("\n[保存后立即重算读到新值]")
+    from app import auth, db as database, models, repo
+
+    database.init_db()
+    with database.session_scope() as db:
+        if auth.get_user(db, "fresh_u") is None:
+            auth.create_user(db, "fresh_u", "pw123456")
+        u = auth.get_user(db, "fresh_u")
+        v = repo.create_voyage(db, name="时效测试", owner_id=u.id)
+        repo.save_voyage_detail(
+            db, v,
+            cargo_lines=[{"cargo": "测试货A", "mt": 20000, "rt": 0, "freight": 30,
+                          "comm": 0.02, "load_port": "测试港A", "disch_port": "测试港B"}],
+            port_calls=[{"name": "测试港A", "kind": "LDG", "distance_nm": 0,
+                         "ld_rate": 0, "waiting": 0, "port_da": 0},
+                        {"name": "测试港B", "kind": "DISCHG", "distance_nm": 4000,
+                         "ld_rate": 0, "waiting": 0, "port_da": 0}],
+        )
+        vid = v.id
+
+    with database.session_scope() as db:
+        v = db.get(models.Voyage, vid)
+        repo.save_voyage_detail(
+            db, v,
+            cargo_lines=[{"cargo": "测试货A", "mt": 20000, "rt": 0, "freight": 30,
+                          "comm": 0.02, "load_port": "测试港A", "disch_port": "测试港B"}],
+            port_calls=[{"name": "测试港A", "kind": "LDG", "distance_nm": 0,
+                         "ld_rate": 0, "waiting": 0, "port_da": 0},
+                        {"name": "测试港B", "kind": "DISCHG", "distance_nm": 4000,
+                         "ld_rate": 8000, "waiting": 0, "port_da": 0}],
+        )
+        # 这一条就是本次修复的靶心
+        rates = [(p.name, p.ld_rate) for p in v.port_calls]
+        check("同会话内保存后关系集合已刷新",
+              dict(rates).get("测试港B") == 8000.0, str(rates))
+
+    with database.session_scope() as db:
+        db.query(models.Quote).filter_by(voyage_id=vid).delete()
+        db.delete(db.get(models.Voyage, vid))
+
+
 def main() -> int:
     print("=" * 70)
     print("反馈整改冒烟测试")
@@ -468,6 +517,7 @@ def main() -> int:
         test_per_day_equivalent()
         test_numfmt()
         test_recalc_submits()
+        test_saves_before_recalc_see_fresh_rows()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -340,6 +340,10 @@ def save_voyage_detail(
             )
         )
     db.flush()
+    # 上面是整表删除重建。删完再插之后，会话里 voyage.port_calls /
+    # voyage.cargo_lines 关系集合还是**旧的**。不 expire 的话，同一个会话里
+    # 紧接着读到的就是改动前的行 —— 存完立刻重算会算出一套看着正常的鬼数。
+    db.expire(voyage)
 
 
 AUTO_ADD_REMARK = "航线输入自动加入，待维护"
