@@ -43,7 +43,9 @@ SYSTEM_PROMPT = """你是航运货盘信息抽取助手。用户会粘贴来自�
 1. **只能返回下面列出的字段，不要新增任何字段。**
 2. **无法从原文确认的字段填 null。禁止编造运价、吨数、港口名。**
 3. 数字不要带单位、千分位或货币符号（"USD 58.5/MT" → 58.5）。
-4. 港口名用小写英文，多个装货港用英文逗号分隔。
+4. **港口字段只写港口名本身**，不要带国家、地区或逗号
+   （"Caofeidian, China" → "caofeidian"；不要写成 "caofeidian, china"）。
+   港口名用小写。若原文确实有多个卸货港，取最主要的一个。
 5. 只输出 JSON，不要 markdown 代码围栏，不要解释。
 
 货品行字段：
@@ -170,6 +172,50 @@ def parse_pasted(
     return _filter_allowed(parsed), ""
 
 
+def normalize_port(db, raw: str) -> str:
+    """把模型给出的港口名对齐到主数据里的规范名。
+
+    模型常带上国家/地区后缀（"port-alpha, china"）或用别名，
+    而引擎的 SUMIF 是**精确匹配**，对不上就等于该港没有货量。
+    这里优先匹配主数据里已登记的港口名。
+    """
+    if not raw:
+        return raw
+    s = str(raw).strip()
+
+    try:
+        from sqlalchemy import select
+
+        from . import models
+
+        known = list(db.scalars(select(models.Port))) if db else []
+    except Exception:  # noqa: BLE001
+        known = []
+
+    low = s.lower()
+
+    # 1) 完全一致
+    for p in known:
+        if p.name and p.name.strip().lower() == low:
+            return p.name
+
+    # 2) 去掉逗号后的国家/地区再比
+    head = low.split(",")[0].strip()
+    for p in known:
+        if p.name and p.name.strip().lower() == head:
+            return p.name
+
+    # 3) 模型值里包含某个已登记港口名（取最长的，避免短名误配）
+    matches = [
+        p.name for p in known
+        if p.name and len(p.name) > 2 and p.name.strip().lower() in low
+    ]
+    if matches:
+        return max(matches, key=len)
+
+    return s
+
+
 def suggest_from_master(db, row: dict) -> dict:
     """用主数据补全解析结果里没有的字段（货种运价、港口装卸率）。
 
@@ -190,10 +236,13 @@ def suggest_from_master(db, row: dict) -> dict:
                 out["comm"] = ct.default_comm
 
     for key in ("load_port", "disch_port"):
-        port = (row.get(key) or "").strip()
-        if port:
-            p = db.scalar(select(m.Port).where(m.Port.name == port))
-            if p and p.load_rate:
-                out[f"{key}_rate"] = p.load_rate
+        raw = (row.get(key) or "").strip()
+        if not raw:
+            continue
+        canon = normalize_port(db, raw)
+        out[key] = canon
+        p = db.scalar(select(m.Port).where(m.Port.name == canon))
+        if p and p.load_rate:
+            out[f"{key}_rate"] = p.load_rate
 
     return out

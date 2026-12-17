@@ -36,6 +36,7 @@
               {% if p.is_default %}<span class="chip-ok ml-1">默认</span>{% endif %}
               {% if not p.is_active %}<span class="chip-gray ml-1">已停用</span>{% endif %}
               <span class="chip-gray ml-1">顺序 {{ p.sort_order }}</span>
+              <span class="chip-gray">{{ p.provider_type or 'azure' }}</span>
             </div>
             <div class="text-xs text-gray-500 mt-1">
               {{ p.deployment }} · {{ p.endpoint[:52] }}{% if p.endpoint|length > 52 %}…{% endif %}
@@ -82,8 +83,16 @@
               <input class="input" name="deployment" value="{{ p.deployment }}">
             </div>
             <div>
-              <label class="label">API 版本</label>
+              <label class="label">API 版本（仅 Azure）</label>
               <input class="input" name="api_version" value="{{ p.api_version }}">
+            </div>
+            <div class="lg:col-span-2">
+              <label class="label">端点类型</label>
+              <select class="input" name="provider_type">
+                {% for val, lbl in [('azure','Azure OpenAI'),('openai','OpenAI 兼容（Ollama/vLLM/本地代理）'),('anthropic','Anthropic Messages')] %}
+                <option value="{{ val }}" {% if (p.provider_type or 'azure') == val %}selected{% endif %}>{{ lbl }}</option>
+                {% endfor %}
+              </select>
             </div>
             <div>
               <label class="label">顺序</label>
@@ -131,15 +140,23 @@
           <input class="input" name="deployment" required placeholder="gpt-5.2">
         </div>
         <div>
-          <label class="label">API 版本</label>
+          <label class="label">API 版本（仅 Azure）</label>
           <input class="input" name="api_version" value="2024-12-01-preview">
+        </div>
+        <div class="lg:col-span-2">
+          <label class="label">端点类型</label>
+          <select class="input" name="provider_type">
+            {% for val, lbl in [('openai','OpenAI 兼容（Ollama/vLLM/本地代理）'),('azure','Azure OpenAI'),('anthropic','Anthropic Messages')] %}
+            <option value="{{ val }}" {% if val == 'openai' %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
+          </select>
         </div>
         <div>
           <label class="label">顺序</label>
           <input class="input" type="number" name="sort_order" value="{{ (providers|length) }}">
         </div>
         <div class="lg:col-span-3">
-          <label class="label">API Key</label>
+          <label class="label">API Key（本地 Ollama / 内网代理可留空）</label>
           <input class="input" type="password" name="api_key" autocomplete="new-password">
         </div>
       </div>

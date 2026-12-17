@@ -23,7 +23,14 @@ from . import models
 
 @dataclass
 class ProviderConfig:
-    """一次 LLM 调用需要的全部参数。"""
+    """一次 LLM 调用需要的全部参数。
+
+    provider_type:
+      - "azure"    Azure OpenAI（URL 形如 /openai/deployments/{dep}/chat/completions?api-version=...）
+      - "openai"   任何 OpenAI 兼容端点（Ollama、vLLM、本地代理、OpenRouter…）
+                   URL 形如 {endpoint}/chat/completions，endpoint 通常已含 /v1
+      - "anthropic" Anthropic  Messages API
+    """
 
     name: str
     endpoint: str
@@ -41,12 +48,66 @@ class ProviderConfig:
             return "*" * len(k)
         return f"{k[:4]}{'*' * (len(k) - 8)}{k[-4:]}"
 
+    @property
+    def needs_key(self) -> bool:
+        """本地 Ollama / 内网代理通常不需要 key。"""
+        return self.provider_type in ("azure",)
+
     def chat_url(self) -> str:
-        return (
-            f"{self.endpoint.rstrip('/')}/openai/deployments/"
-            f"{self.deployment}/chat/completions"
-            f"?api-version={self.api_version}"
-        )
+        base = self.endpoint.rstrip("/")
+        if self.provider_type == "azure":
+            return (
+                f"{base}/openai/deployments/{self.deployment}"
+                f"/chat/completions?api-version={self.api_version}"
+            )
+        if self.provider_type == "anthropic":
+            return f"{base}/v1/messages"
+        # openai 兼容
+        return f"{base}/chat/completions"
+
+    def headers(self) -> dict:
+        h = {"Content-Type": "application/json"}
+        if self.provider_type == "azure":
+            h["api-key"] = self.api_key
+        elif self.api_key:
+            h["Authorization"] = f"Bearer {self.api_key}"
+        return h
+
+    def payload(self, messages: list[dict], max_tokens: int) -> dict:
+        """各家参数名不同：gpt-5.x 只认 max_completion_tokens。"""
+        if self.provider_type == "anthropic":
+            p: dict = {
+                "model": self.deployment,
+                "max_tokens": max_tokens,
+                "messages": [
+                    m for m in messages if m.get("role") != "system"
+                ],
+            }
+            sys_msg = next((m["content"] for m in messages if m.get("role") == "system"), None)
+            if sys_msg:
+                p["system"] = sys_msg
+            return p
+        if self.provider_type == "azure" and self.deployment.startswith("gpt-5"):
+            # gpt-5.x 不接受 max_tokens
+            return {
+                "model": self.deployment,
+                "messages": messages,
+                "max_completion_tokens": max_tokens,
+            }
+        return {
+            "model": self.deployment,
+            "messages": messages,
+            "max_tokens": max_tokens,
+        }
+
+    def extract_content(self, data: dict) -> str:
+        """从各家响应里取出正文。"""
+        if self.provider_type == "anthropic":
+            blocks = data.get("content") or []
+            return "".join(
+                b.get("text", "") for b in blocks if b.get("type") == "text"
+            )
+        return (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
 
 
 def list_providers(db: Session) -> list[models.LLMProvider]:
@@ -75,7 +136,7 @@ def active_providers(db: Session) -> list[ProviderConfig]:
     return [
         to_config(p)
         for p in list_providers(db)
-        if p.is_active and p.api_key
+        if p.is_active
     ]
 
 
@@ -127,26 +188,34 @@ def test_provider(
     api_key: str,
     deployment: str,
     api_version: str = "2024-12-01-preview",
-    timeout: int = 30,
+    provider_type: str = "azure",
+    timeout: int = 60,
 ) -> tuple[bool, str]:
     """测试一个 LLM 条目能否真正完成一次调用。返回 (成功, 说明)。"""
     import requests
 
-    if not endpoint or not api_key or not deployment:
-        return False, "端点/Key/部署名 有未填项"
-
-    url = (
-        f"{endpoint.rstrip('/')}/openai/deployments/"
-        f"{deployment}/chat/completions?api-version={api_version}"
+    cfg = ProviderConfig(
+        name="test",
+        endpoint=endpoint,
+        api_key=api_key,
+        deployment=deployment,
+        api_version=api_version,
+        provider_type=provider_type,
     )
+
+    # 本地/内网端点不要求 key；Azure 必须填
+    if not endpoint or not deployment:
+        return False, "端点与模型名都不能为空"
+    if cfg.needs_key and not api_key:
+        return False, "该类型必须填 API Key"
+
     try:
         r = requests.post(
-            url,
-            headers={"api-key": api_key, "Content-Type": "application/json"},
-            json={
-                "messages": [{"role": "user", "content": "ping"}],
-                "max_completion_tokens": 5,
-            },
+            cfg.chat_url(),
+            headers=cfg.headers(),
+            json=cfg.payload(
+                [{"role": "user", "content": "只回复两个字：正常"}], 512
+            ),
             timeout=timeout,
         )
     except Exception as e:  # noqa: BLE001
@@ -156,10 +225,14 @@ def test_provider(
         return False, f"HTTP {r.status_code}: {r.text[:150]}"
 
     try:
-        _ = r.json()["choices"][0]["message"]["content"]
-        return True, f"连通正常（{deployment}）"
+        content = cfg.extract_content(r.json())
     except (KeyError, IndexError, ValueError):
-        return False, "返回结构异常，可能部署名不对"
+        return False, "返回结构异常，可能模型名不对"
+
+    # 推理型模型会把思考放在 reasoning_content，content 可能为空 ——
+    # 只要 HTTP 200 且结构正常就算连通，不因正文空而误判失败。
+    del content
+    return True, f"连通正常（{deployment}）"
 
 
 def chat_with_fallback(
@@ -167,7 +240,7 @@ def chat_with_fallback(
     messages: list[dict],
     *,
     max_tokens: int = 2000,
-    timeout: int = 90,
+    timeout: int = 120,
 ) -> tuple[Optional[str], str]:
     """按冗余顺序依次尝试所有启用的条目。
 
@@ -184,11 +257,8 @@ def chat_with_fallback(
         try:
             r = requests.post(
                 cfg.chat_url(),
-                headers={"api-key": cfg.api_key, "Content-Type": "application/json"},
-                json={
-                    "messages": messages,
-                    "max_completion_tokens": max_tokens,
-                },
+                headers=cfg.headers(),
+                json=cfg.payload(messages, max_tokens),
                 timeout=timeout,
             )
         except Exception as e:  # noqa: BLE001
@@ -200,7 +270,7 @@ def chat_with_fallback(
             continue
 
         try:
-            return r.json()["choices"][0]["message"]["content"], ""
+            return cfg.extract_content(r.json()), ""
         except (KeyError, IndexError, ValueError):
             errors.append(f"{cfg.name}: 响应解析失败")
             continue

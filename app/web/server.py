@@ -595,6 +595,7 @@ def llm_add(
     api_key: str = Form(""),
     deployment: str = Form(...),
     api_version: str = Form("2024-12-01-preview"),
+    provider_type: str = Form("azure"),
     sort_order: int = Form(0),
 ):
     u = _user(request)
@@ -608,6 +609,7 @@ def llm_add(
                 api_key=api_key.strip(),
                 deployment=deployment.strip(),
                 api_version=api_version.strip() or "2024-12-01-preview",
+                provider_type=(provider_type or "azure").strip(),
                 sort_order=sort_order,
                 is_active=True,
                 is_default=False,
@@ -624,6 +626,7 @@ def llm_update(
     endpoint: str = Form(...),
     deployment: str = Form(...),
     api_version: str = Form("2024-12-01-preview"),
+    provider_type: str = Form("azure"),
     sort_order: int = Form(0),
     api_key: str = Form(""),
     is_active: str = Form("1"),
@@ -639,6 +642,7 @@ def llm_update(
         p.endpoint = endpoint.strip()
         p.deployment = deployment.strip()
         p.api_version = api_version.strip()
+        p.provider_type = (provider_type or "azure").strip()
         p.sort_order = sort_order
         p.is_active = is_active == "1"
         # 留空表示不改 key —— 避免界面掩码被当成真实值写回去
@@ -681,7 +685,8 @@ def llm_test(request: Request, pid: int):
         if p is None:
             return JSONResponse({"ok": False, "msg": "条目不存在"}, status_code=404)
         ok, msg = llm_admin.test_provider(
-            p.endpoint, p.api_key, p.deployment, p.api_version
+            p.endpoint, p.api_key, p.deployment, p.api_version,
+            provider_type=p.provider_type or "azure",
         )
         p.last_test_ok = ok
         p.last_test_msg = msg
