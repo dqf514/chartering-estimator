@@ -15,7 +15,13 @@ ROOT = Path(__file__).resolve().parent.parent.parent   # 项目根目录
 sys.path.insert(0, str(ROOT))
 
 from fastapi import Depends, FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
@@ -25,7 +31,7 @@ from app import auth, db as database, feedback as fbmod, llm_admin, models, pars
 from app.engine import compute
 from app.model import QuirkFixes
 from app.pricing import PricingInput
-from app.quote import build_source_table, run_quote
+from app.quote import build_source_table, rate_sensitivity, run_quote
 
 TEMPLATES = ROOT / "app" / "web" / "templates"
 FEEDBACK_DIR = database.DATA_DIR / "feedback"
@@ -55,7 +61,17 @@ def _load_secret() -> str:
     return s
 
 
-app = FastAPI(title="航次报价估算器")
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # 反馈 #14.5：on_event("startup") 已弃用，改 lifespan。
+    _startup_logic()
+    yield
+
+
+app = FastAPI(title="航次报价估算器", lifespan=_lifespan)
 app.add_middleware(
     SessionMiddleware,
     secret_key=_load_secret(),
@@ -66,8 +82,7 @@ app.add_middleware(
 templates = Jinja2Templates(directory=str(TEMPLATES))
 
 
-@app.on_event("startup")
-def _startup() -> None:
+def _startup_logic() -> None:
     """建表 + 播种。首次启动时把 Excel 数据灌进 SQLite。"""
     database.init_db()
     with database.session_scope() as db:
@@ -88,7 +103,29 @@ def _startup() -> None:
 
 
 FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/media", StaticFiles(directory=str(database.DATA_DIR)), name="media")
+
+# 本地静态资源（favicon / 离线 Tailwind）。不含用户数据，可公开挂载。
+app.mount("/static", StaticFiles(directory=str(ROOT / "app" / "web" / "static")), name="static")
+
+
+# 反馈 #3（P0 安全）：原来 /media 直接 StaticFiles 挂整个 data 目录，
+# .secret（会话签名密钥）与 chartering.db 都能被匿名下载。
+# 改成鉴权路由：只放行 data/feedback/ 下的截图，且必须已登录。
+@app.get("/media/{file_path:path}")
+async def serve_media(file_path: str, request: Request):
+    if auth.current_user_id(request) is None:
+        return JSONResponse({"error": "未登录"}, status_code=401)
+
+    parts = [p for p in file_path.split("/") if p not in ("", ".", "..")]
+    if not parts or parts[0] != "feedback":
+        return JSONResponse({"error": "not found"}, status_code=404)
+
+    target = (database.DATA_DIR / Path(*parts)).resolve()
+    fb_root = FEEDBACK_DIR.resolve()
+    if not target.is_relative_to(fb_root) or not target.is_file():
+        return JSONResponse({"error": "not found"}, status_code=404)
+
+    return FileResponse(target)
 
 
 # ------------------------------------------------------------ 依赖
@@ -233,32 +270,73 @@ def login_page(request: Request, err: str = ""):
     return templates.TemplateResponse("login.html", _ctx(request, err=err))
 
 
+# 反馈 #14.6：登录/注册加内存级限速 —— 本地部署没人暴力破解是运气，
+# 不是设计。5 次失败锁 15 分钟，重启即清空（够用，不引额外依赖）。
+_LOGIN_FAILS: dict[str, list[float]] = {}
+_LOGIN_LOCK_SECONDS = 15 * 60
+_LOGIN_MAX_FAILS = 5
+
+
+def _login_locked(ip: str) -> bool:
+    import time
+
+    now = time.time()
+    fails = [t for t in _LOGIN_FAILS.get(ip, []) if now - t < _LOGIN_LOCK_SECONDS]
+    _LOGIN_FAILS[ip] = fails
+    return len(fails) >= _LOGIN_MAX_FAILS
+
+
+def _login_fail(ip: str) -> None:
+    import time
+
+    _LOGIN_FAILS.setdefault(ip, []).append(time.time())
+
+
 @app.post("/login", response_class=HTMLResponse)
 def login_submit(request: Request, username: str = Form(...), password: str = Form(...)):
+    ip = request.client.host if request.client else "?"
+    if _login_locked(ip):
+        return templates.TemplateResponse(
+            "login.html",
+            _ctx(request, err="失败次数过多，请 15 分钟后再试"),
+            status_code=429,
+        )
     with database.session_scope() as db:
         u = auth.authenticate(db, username, password)
         if u is None:
+            _login_fail(ip)
             return templates.TemplateResponse(
                 "login.html", _ctx(request, err="用户名或密码错误")
             )
+        _LOGIN_FAILS.pop(ip, None)
         auth.login_session(request, u)
     return RedirectResponse("/", status_code=303)
 
 
 @app.post("/register", response_class=HTMLResponse)
 def register(request: Request, username: str = Form(...), password: str = Form(...)):
-    username = username.strip()
-    if not username or len(password) < 4:
+    ip = request.client.host if request.client else "?"
+    if _login_locked(ip):
         return templates.TemplateResponse(
-            "login.html", _ctx(request, err="用户名不能为空，密码至少 4 位")
+            "login.html",
+            _ctx(request, err="操作过于频繁，请 15 分钟后再试"),
+            status_code=429,
+        )
+    username = username.strip()
+    # 反馈 #14.6：密码最短 8 位；注册失败给统一文案，不暴露用户名是否存在。
+    # （admin 默认密码问题按用户要求测试阶段暂不处理，上线前必须改。）
+    if not username or len(password) < 8:
+        return templates.TemplateResponse(
+            "login.html", _ctx(request, err="注册失败：用户名不能为空，密码至少 8 位")
         )
     with database.session_scope() as db:
         if auth.get_user(db, username):
             return templates.TemplateResponse(
-                "login.html", _ctx(request, err="该用户名已存在")
+                "login.html", _ctx(request, err="注册失败：用户名或密码不符合要求")
             )
-        first = db.scalar(select(models.User).limit(1)) is None
-        u = auth.create_user(db, username, password, is_admin=first)
+        # 不再把首个注册用户自动提成管理员 —— ensure_admin 已在建库时建好
+        # admin 账号，注册入口一律普通用户。
+        u = auth.create_user(db, username, password, is_admin=False)
         auth.login_session(request, u)
     return RedirectResponse("/", status_code=303)
 
@@ -297,6 +375,8 @@ def index(request: Request, voyage_id: str = ""):
 
     # AI 分析默认**不在页面加载时跑** —— 本地 35B 推理模型实测要 40~50 秒，
     # 挂在首屏会让整个报价页卡住。改成点按钮按需触发（/api/ai-analyze）。
+    # intel_stale=True（反馈 #12.8）：首屏行情走「过期缓存优先」，
+    # 断网/慢网页面也能秒开；显式点「重算」「刷新」才真正联网取数。
     res, quote, intel = run_quote(
         pyd, fixes,
         PricingInput(
@@ -304,7 +384,13 @@ def index(request: Request, voyage_id: str = ""):
             band_pct=target.band_pct,
         ),
         with_ai=False,
+        intel_stale=True,
     )
+
+    # 反馈 #10：舱容与主数据缺口显式化；装卸率敏感性随页给出
+    quote.warnings.extend(_capacity_warnings(pyd, res))
+    quote.warnings.extend(_calc_gaps(pyd, target))
+    sensitivity = rate_sensitivity(pyd, fixes)
 
     return templates.TemplateResponse(
         "quote.html",
@@ -319,6 +405,7 @@ def index(request: Request, voyage_id: str = ""):
             sources=build_source_table(pyd, res, quote, intel),
             fixes=fixes,
             history=_recent_quotes(u.id, limit=8),
+            sensitivity=sensitivity,
         ),
     )
 
@@ -335,6 +422,73 @@ def _recent_quotes(user_id: int, limit: int = 8) -> list[models.Quote]:
         )
 
 
+def _calc_gaps(pyd, voyage_orm: models.Voyage) -> list[str]:
+    """反馈 #10：把「安静按 0 算」的口径缺口显式报出来。
+
+    只检查真正参与装卸的港口（货源装/卸港 + kind=LDG/DISCHG 的挂靠），
+    纯加油港（BB、load_rate=0 属正常状态）不算缺口。
+    """
+    gaps: list[str] = []
+    with database.session_scope() as db:
+        masters = {
+            p.name.strip().lower(): p
+            for p in db.scalars(select(models.Port))
+        }
+        # 哪些港口真的在装卸货
+        active: dict[str, str] = {}   # lower name → "load"|"disch"
+        for cl in pyd.cargo_lines:
+            if cl.load_port:
+                active.setdefault(cl.load_port.strip().lower(), "load")
+            if cl.disch_port:
+                active.setdefault(cl.disch_port.strip().lower(), "disch")
+        for pc in pyd.port_calls:
+            if pc.kind in ("LDG", "DISCHG") and pc.name:
+                active.setdefault(pc.name.strip().lower(), "disch")
+
+        seen: set[str] = set()
+        for name_l, role in active.items():
+            if name_l in seen:
+                continue
+            seen.add(name_l)
+            m = masters.get(name_l)
+            if m is None:
+                gaps.append(
+                    f"港口「{name_l}」不在主数据中，装卸率/等泊/装卸费按 0 计算，"
+                    "请到「主数据 → 港口」维护"
+                )
+                continue
+            zero_fields = []
+            if (m.load_rate or 0) <= 0 and (m.discharge_rate or 0) <= 0:
+                zero_fields.append("装卸率")
+            if (m.default_waiting or 0) <= 0:
+                zero_fields.append("等泊天数")
+            if (m.default_da or 0) <= 0:
+                zero_fields.append("港口装卸费")
+            if zero_fields:
+                gaps.append(
+                    f"港口「{m.name}」的 {'、'.join(zero_fields)} 在主数据里是 0，"
+                    "计算按 0 处理 —— 请确认是否漏维护"
+                )
+    return gaps
+
+
+def _capacity_warnings(pyd, res) -> list[str]:
+    """反馈 #10：加油量超过舱容要报出来，别让「需加油 X 吨」悄悄超舱。"""
+    out = []
+    cap = pyd.vessel.bunker_capacity or 0
+    if cap > 0:
+        if getattr(res, "fo_to_buy", 0) > cap:
+            out.append(
+                f"燃油需求 {res.fo_to_buy:,.0f} 吨超过舱容 {cap:,.0f} 吨，"
+                "建议分港加油或调整航速"
+            )
+        if getattr(res, "do_to_buy", 0) > cap:
+            out.append(
+                f"柴油需求 {res.do_to_buy:,.0f} 吨超过舱容 {cap:,.0f} 吨"
+            )
+    return out
+
+
 @app.post("/quote", response_class=HTMLResponse)
 def post_quote(
     request: Request,
@@ -346,6 +500,11 @@ def post_quote(
     target_margin: float = Form(8.0),
     band: float = Form(5.0),
     fo_price: float = Form(0.0),
+    do_price: float = Form(0.0),
+    persist: str = Form("0"),
+    quote_no: str = Form(""),
+    customer: str = Form(""),
+    valid_until: str = Form(""),
     with_intel: str = Form("1"),
 ):
     u = _user(request)
@@ -357,18 +516,24 @@ def post_quote(
         if target is None or target.owner_id != u.id:
             return RedirectResponse("/", status_code=303)
 
-        target.target_margin_pct = target_margin
-        target.band_pct = band
-        target.fix_drop_first_leg = drop_first_leg == "1"
-        target.fix_dedupe_port_da = dedupe_port_da == "1"
-        target.fix_dedupe_cargo_claim = dedupe_cargo_claim == "1"
-        target.fix_use_curve = use_curve == "1"
-        db.flush()
+        # 反馈 #10.5：报价试算不应静默改写航线默认值。
+        # 只有勾选「保存为航线默认」才把参数写回航线。
+        if persist == "1":
+            target.target_margin_pct = target_margin
+            target.band_pct = band
+            target.fix_drop_first_leg = drop_first_leg == "1"
+            target.fix_dedupe_port_da = dedupe_port_da == "1"
+            target.fix_dedupe_cargo_claim = dedupe_cargo_claim == "1"
+            target.fix_use_curve = use_curve == "1"
+            db.flush()
 
         pyd = repo.voyage_to_pydantic(target, db)
 
+    # 反馈 #10.6：FO/DO 价格分开覆盖，留空(0)=不覆盖
     if fo_price > 0:
         pyd.bunkers.fo_stops = [(n, fo_price) for n, _ in pyd.bunkers.fo_stops]
+    if do_price > 0:
+        pyd.bunkers.do_stops = [(n, do_price) for n, _ in pyd.bunkers.do_stops]
 
     fixes = QuirkFixes(
         drop_first_leg_days=drop_first_leg == "1",
@@ -377,6 +542,7 @@ def post_quote(
         use_consumption_curve=use_curve == "1",
     )
 
+    # 显式点「重算报价」= 真联网取数（不吃过期缓存）
     res, quote, intel = run_quote(
         pyd, fixes,
         PricingInput(target_margin_pct=target_margin, band_pct=band),
@@ -384,12 +550,25 @@ def post_quote(
         with_ai=False,   # 同上：AI 分析走按需触发，不卡在表单提交里
     )
 
+    quote.warnings.extend(_capacity_warnings(pyd, res))
+    quote.warnings.extend(_calc_gaps(pyd, target))
+    sensitivity = rate_sensitivity(pyd, fixes)
+
+    quote_no = quote_no.strip()
+    if not quote_no:
+        from datetime import datetime
+
+        quote_no = "Q" + datetime.now().strftime("%y%m%d-%H%M%S")
+
     with database.session_scope() as db:
         db.add(
             models.Quote(
                 user_id=u.id,
                 voyage_id=voyage_id,
                 voyage_name=target.name,
+                quote_no=quote_no,
+                customer=customer.strip(),
+                valid_until=valid_until.strip(),
                 tce=res.tce,
                 total_days=res.total_days,
                 total_rt=res.total_rt,
@@ -424,7 +603,92 @@ def post_quote(
             sources=build_source_table(pyd, res, quote, intel),
             fixes=fixes,
             history=_recent_quotes(u.id),
+            sensitivity=sensitivity,
+            param_state={
+                "target_margin": target_margin,
+                "band": band,
+                "fo_price": fo_price,
+                "do_price": do_price,
+                "persist": persist == "1",
+                "with_intel": with_intel == "1",
+                "quote_no": quote_no,
+                "customer": customer.strip(),
+                "valid_until": valid_until.strip(),
+            },
         ),
+    )
+
+
+@app.get("/quote/export")
+def quote_export(request: Request, voyage_id: int = 0):
+    """反馈 #11：报价单导出 CSV（Excel 可直接打开，带 BOM 防中文乱码）。"""
+    u = _user(request)
+    if u is None:
+        return RedirectResponse("/login", status_code=303)
+
+    with database.session_scope() as db:
+        vs = repo.list_voyages(db, owner_id=u.id)
+        if not vs:
+            return RedirectResponse("/", status_code=303)
+        v = next((x for x in vs if x.id == voyage_id), vs[0])
+        pyd = repo.voyage_to_pydantic(v, db)
+        fixes = repo.fixes_from(v)
+        pin = PricingInput(
+            target_margin_pct=v.target_margin_pct, band_pct=v.band_pct
+        )
+
+    res, quote, _intel = run_quote(
+        pyd, fixes, pin, with_intel=False, with_ai=False
+    )
+
+    import csv
+    import io
+    from datetime import datetime
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["航次报价单"])
+    w.writerow(["航线", pyd.name])
+    w.writerow(["导出时间", datetime.now().strftime("%Y-%m-%d %H:%M")])
+    w.writerow([])
+    w.writerow(["指标", "数值", "单位"])
+    for label, val, unit in [
+        ("建议报价", round(quote.suggested, 2), "$/计费吨"),
+        ("报价区间下限", round(quote.low, 2), "$/计费吨"),
+        ("报价区间上限", round(quote.high, 2), "$/计费吨"),
+        ("盈亏平衡价", round(quote.breakeven, 2), "$/计费吨"),
+        ("航次天数", round(res.total_days, 1), "天"),
+        ("计费吨合计", round(res.total_rt, 0), "吨"),
+        ("总成本", round(res.total_cost, 0), "$"),
+        ("租船费", round(res.hire_cost, 0), "$"),
+        ("TCE（扣租前）", round(res.tce, 0), "$/天"),
+        ("扣租后利润", round(quote.profit, 0), "$"),
+        ("按建议价成交 TCE", round(quote.tce, 0), "$/天"),
+    ]:
+        w.writerow([label, val, unit])
+    w.writerow([])
+    w.writerow(["成本构成", "金额($)"])
+    for label, amount in quote.cost_breakdown:
+        w.writerow([label, round(amount, 0)])
+    w.writerow(["合计", round(sum(a for _, a in quote.cost_breakdown), 0)])
+    if quote.warnings:
+        w.writerow([])
+        w.writerow(["风险提示"])
+        for warn in quote.warnings:
+            w.writerow([warn])
+
+    data = "﻿" + buf.getvalue()   # BOM：Excel 打开不乱码
+    filename = f"quote_{pyd.name}_{datetime.now().strftime('%Y%m%d')}.csv"
+    from urllib.parse import quote as _urlquote
+
+    return Response(
+        content=data.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename*=UTF-8''{_urlquote(filename)}"
+            )
+        },
     )
 
 
@@ -439,8 +703,19 @@ def voyages_page(request: Request):
     with database.session_scope() as db:
         vs = repo.list_voyages(db, owner_id=u.id)
         vessels = list(db.scalars(select(models.Vessel).where(models.Vessel.is_archived.is_(False)).order_by(models.Vessel.name)))
+        # 反馈 #12.4：「ST」是行话，列表里换成可读的起始港。
+        # 航线行本身仍存 ST（引擎口径不动），只在展示层翻译。
+        rows = []
+        for v in vs:
+            disp = v.start_port or "—"
+            if disp.upper() == "ST":
+                first = next(
+                    (c.load_port for c in v.cargo_lines if c.load_port), ""
+                )
+                disp = first or "—"
+            rows.append({"v": v, "start_display": disp})
     return templates.TemplateResponse(
-        "voyages.html", _ctx(request, voyages=vs, vessels=vessels)
+        "voyages.html", _ctx(request, voyages=vs, vessel_rows=rows, vessels=vessels)
     )
 
 
@@ -450,6 +725,7 @@ def voyage_new(
     name: str = Form(...),
     vessel_id: str = Form(""),
     start_port: str = Form("ST"),
+    start_date: str = Form(""),
 ):
     u = _user(request)
     if u is None:
@@ -463,6 +739,7 @@ def voyage_new(
             vessel_id=int(vessel_id) if vessel_id else None,
             navi_template_id=first_tpl.id if first_tpl else None,
             start_port=start_port or "ST",
+            start_date=start_date.strip(),
         )
         vid = v.id
     return RedirectResponse(f"/voyages/{vid}", status_code=303)
@@ -513,6 +790,7 @@ def voyage_edit(request: Request, vid: int):
                     "name": p.name, "kind": p.kind, "distance_nm": p.distance_nm,
                     "ld_rate": p.ld_rate, "waiting": p.waiting,
                     "port_da": p.port_da, "draft_correction": p.draft_correction,
+                    "workg_override": p.workg_override,
                 }
                 for p in v.port_calls
             ],
@@ -539,18 +817,59 @@ def voyage_save(request: Request, vid: int, payload: str = Form(...)):
             return RedirectResponse("/voyages", status_code=303)
         if "name" in data:
             v.name = str(data["name"])[:200]
+        if "start_date" in data:
+            v.start_date = str(data.get("start_date") or "")[:10]
+        if "vessel_id" in data:
+            sel = data.get("vessel_id")
+            try:
+                v.vessel_id = int(sel) if sel else None
+            except (TypeError, ValueError):
+                pass
+
+        # 反馈 #9：入库前把港口名对齐到主数据规范名（含本地别名表），
+        # 避免中文名与英文规范名在计算里各算各的。
+        cargo_lines = data.get("cargo_lines", [])
+        port_calls = data.get("port_calls", [])
+        for cl in cargo_lines:
+            for key in ("load_port", "disch_port"):
+                if cl.get(key):
+                    cl[key] = parse.normalize_port(db, str(cl[key]).strip())
+        for pc in port_calls:
+            if pc.get("name"):
+                pc["name"] = parse.normalize_port(db, str(pc["name"]).strip())
+
         # 下拉里自由输入的新港口/货种先登记进主数据（空壳，标「待维护」），
         # 否则按名字精确匹配的计算会静默按 0 处理。
-        repo.ensure_master_rows(
-            db, data.get("cargo_lines", []), data.get("port_calls", [])
-        )
+        repo.ensure_master_rows(db, cargo_lines, port_calls)
         repo.save_voyage_detail(
             db, v,
-            cargo_lines=data.get("cargo_lines", []),
-            port_calls=data.get("port_calls", []),
+            cargo_lines=cargo_lines,
+            port_calls=port_calls,
         )
-        v.start_port = str(data.get("start_port", v.start_port))
-    return RedirectResponse(f"/voyages/{vid}", status_code=303)
+        if "start_port" in data:
+            sp = str(data.get("start_port") or "").strip()
+            v.start_port = parse.normalize_port(db, sp) if sp else "ST"
+
+        # 航次级覆盖（反馈 #7）：留空 = None = 沿用模板默认值
+        ov_map = {
+            "ov_war_risk": "ov_war_risk",
+            "ov_hire_rate_1": "ov_hire_rate_1",
+            "ov_hire_days_1": "ov_hire_days_1",
+            "ov_hire_rate_2": "ov_hire_rate_2",
+            "ov_fo_price": "ov_fo_price",
+            "ov_do_price": "ov_do_price",
+        }
+        for src, dst in ov_map.items():
+            if src in data:
+                val = data.get(src)
+                if val is None or val == "":
+                    setattr(v, dst, None)
+                else:
+                    try:
+                        setattr(v, dst, float(val))
+                    except (TypeError, ValueError):
+                        setattr(v, dst, None)
+    return RedirectResponse(f"/voyages/{vid}?saved=1", status_code=303)
 
 
 @app.post("/voyages/{vid}/delete")
@@ -561,6 +880,11 @@ def voyage_delete(request: Request, vid: int):
     with database.session_scope() as db:
         v = db.get(models.Voyage, vid)
         if v is not None and v.owner_id == u.id:
+            # 反馈 #5（P0）：报价记录的外键没有 ondelete，直接删航线会 500。
+            # 历史报价保留（脱钩），航线本身删除。
+            db.query(models.Quote).filter_by(voyage_id=vid).update(
+                {"voyage_id": None}
+            )
             db.delete(v)
     return RedirectResponse("/voyages", status_code=303)
 
@@ -602,6 +926,36 @@ TAB_MAP = {
     "cargos": (models.CargoType, ["name", "default_freight", "default_comm",
                                    "wm_factor", "remark"]),
 }
+
+# 反馈 #14.1：按字段类型收敛输入 —— 数值字段收字符串会写进 SQLite 变成
+# 「文本数字」，后续 float() 聚合直接炸。垃圾输入宁可 400 也不要静默吞。
+_NUMERIC_FIELDS = {
+    "dwt", "grt", "built_year", "speed_ballast", "speed_laden",
+    "fo_ballast", "fo_laden", "latitude", "longitude", "load_rate",
+    "discharge_rate", "default_waiting", "default_da", "default_distance",
+    "default_freight", "default_comm", "wm_factor",
+}
+
+
+def _coerce_fields(fields: list[str], vals: dict) -> dict:
+    """返回收敛后的 dict；数值字段非法时抛 ValueError。"""
+    nullable = {"latitude", "longitude"}   # 其余数值列 NOT NULL，空 → 0
+    out: dict = {}
+    for f in fields:
+        if f not in vals:
+            continue
+        raw = vals[f]
+        if f in _NUMERIC_FIELDS:
+            if raw is None or raw == "":
+                out[f] = None if f in nullable else 0.0
+                continue
+            try:
+                out[f] = float(raw)
+            except (TypeError, ValueError):
+                raise ValueError(f"字段 {f} 需要是数字，收到「{raw}」")
+        else:
+            out[f] = str(raw)[:200]
+    return out
 
 
 @app.get("/master", response_class=HTMLResponse)
@@ -683,6 +1037,10 @@ def master_update(request: Request, tab: str, row_id: int, payload: str = Form(.
         row = db.get(model, row_id)
         if row is None:
             return JSONResponse({"error": "记录不存在"}, status_code=404)
+        try:
+            vals = _coerce_fields(fields, vals)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         for f in fields:
             if f in vals:
                 setattr(row, f, vals[f])
@@ -706,6 +1064,10 @@ def master_create(request: Request, tab: str, payload: str = Form(...)):
 
     with database.session_scope() as db:
         row = model()
+        try:
+            vals = _coerce_fields(fields, vals)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         for f in fields:
             if f in vals:
                 setattr(row, f, vals[f])
