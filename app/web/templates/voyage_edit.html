@@ -9,8 +9,9 @@
 {% endif %}
 
 <div class="flex items-center justify-between mb-5 flex-wrap gap-3">
-  <div class="flex items-center gap-3 flex-wrap">
-    <input id="voyage-name-input" class="input text-lg font-semibold w-64"
+  <div class="flex items-center gap-3 flex-wrap flex-1 min-w-0">
+    {# 航线名往往是最长的一串（航段全写进去），给它可伸缩的宽度而不是写死 #}
+    <input id="voyage-name-input" class="input text-lg font-semibold flex-1 min-w-[16rem] max-w-2xl"
            value="{{ voyage.name }}" aria-label="航线名称">
     <select id="vessel-select" class="input text-sm w-44" aria-label="绑定船舶">
       <option value="">— 不绑定船舶（默认参数）—</option>
