@@ -1,36 +1,27 @@
 {% extends "base.html" %}
 {% block title %}工作台 · {{ current.name }}{% endblock %}
 
-{% block breadcrumb %}
-  <a href="/" class="hover:text-gray-800">工作台</a>
-  <span class="mx-1.5">/</span><span>{{ current.name }}</span>
+{% block header_left %}
+{# 顶部只留这一行：航线选择 + 两个动作在左，船名居中，行情侧栏按钮在最右 #}
+<div class="flex items-center gap-2 min-w-0 shrink-0">
+  <select class="input font-semibold w-auto max-w-[18rem]" aria-label="选择航线"
+          onchange="location.href='/?voyage_id='+this.value">
+    {% for vv in voyages %}
+    <option value="{{ vv.id }}" {% if vv.id == current.id %}selected{% endif %}>{{ vv.name }}</option>
+    {% endfor %}
+  </select>
+  <a href="/voyages/{{ current.id }}" class="btn-ghost btn-sm">编辑航线</a>
+  <a href="/voyages" class="btn-ghost btn-sm">+ 新建</a>
+</div>
+<div class="hidden md:block min-w-0 flex-1 text-center">
+  <span class="text-xs text-gray-500 truncate">
+    {{ v.vessel.name }} · {{ "{:,.0f}".format(v.vessel.dwt) }} DWT ·
+    {{ v.vessel.built_year }} 年建造
+  </span>
+</div>
 {% endblock %}
 
 {% block content %}
-
-<!-- ===== 报价头 ===== -->
-<div class="flex items-end justify-between gap-4 mb-4 flex-wrap">
-  <div class="min-w-0">
-    <h1 class="text-lg font-semibold text-gray-900 break-words">{{ current.name }}</h1>
-    <p class="text-xs text-gray-500 mt-0.5">
-      {{ v.vessel.name }} · {{ "{:,.0f}".format(v.vessel.dwt) }} DWT ·
-      {{ v.vessel.built_year }} 年建造
-    </p>
-  </div>
-  <div class="flex items-end gap-2 flex-wrap w-full sm:w-auto">
-    <div class="flex-1 sm:flex-none min-w-0">
-      <label class="label">航线</label>
-      <select class="input w-full sm:w-64"
-              onchange="location.href='/?voyage_id='+this.value">
-        {% for vv in voyages %}
-        <option value="{{ vv.id }}" {% if vv.id == current.id %}selected{% endif %}>{{ vv.name }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <a href="/voyages/{{ current.id }}" class="btn-ghost">编辑航线</a>
-    <a href="/voyages" class="btn-ghost">+ 新建</a>
-  </div>
-</div>
 
 <!-- ===== ① 输入区：数值一行 · 选项一行 · 按钮一行 ===== -->
 <form method="post" action="/quote">
@@ -126,33 +117,54 @@
 </div>
 </form>
 
-<!-- ===== ② 提示区：紧贴输入区，别埋到数据表底下 ===== -->
+<!-- ===== ② 提示区：可拖动浮窗，不占正文高度 =====
+     关掉就不再自动弹出；重算后告警内容变了（指纹不同）才重新弹出。
+     关掉时右下角留一个计数按钮，随时能叫回来。 -->
 {% if quote.warnings or (not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim) %}
-<div class="space-y-2 mb-3">
-  {# 反馈 #10/#13：警告分级 —— 亏损/不可接=红，舱容/口径类=琥珀，一般提示=蓝 #}
-  {% for w in quote.warnings %}
-    {% set sev = 'red' if ('亏损' in w or '不可接' in w)
-                  else ('amber' if ('舱容' in w or '偏长' in w or '仅' in w or '请确认' in w or '漏维护' in w or '按 0' in w)
-                  else 'blue') %}
-    {% set box = {
-      'red':   'bg-red-50 border-red-400 text-red-900',
-      'amber': 'bg-amber-50 border-amber-400 text-amber-900',
-      'blue':  'bg-blue-50 border-blue-400 text-blue-900',
-    }[sev] %}
-    {% set icon = {
-      'red':   '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
-      'amber': '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
-      'blue':  '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V11M12 7.5h.01"/></svg>',
-    }[sev] %}
-    <div class="p-2.5 {{ box }} border-l-4 rounded-sm text-xs flex gap-1.5 items-start">{{ icon|safe }}<span>{{ w }}</span></div>
-  {% endfor %}
-  {% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
-  <div class="p-2.5 bg-amber-50 border-l-4 border-amber-400 rounded-sm text-xs text-amber-900">
-    当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
-    使成本虚高、TCE 被低估 3~11%。在上方勾选修正开关可看修正后数值。
+<div id="alert-panel"
+     class="fixed z-40 w-[22rem] max-w-[calc(100vw-1.5rem)] bg-white border border-gray-300 rounded-sm shadow-lg hidden">
+  <div data-drag class="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-gray-200 bg-gray-50 cursor-move select-none rounded-t-sm">
+    <span class="text-xs font-semibold text-gray-700">提示</span>
+    <div class="flex items-center gap-1">
+      <span class="text-xs text-gray-400 mr-1 hidden sm:inline">按住可拖动</span>
+      <button type="button" id="alert-close" class="btn-bare" aria-label="关闭提示" title="关闭">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
   </div>
-  {% endif %}
+  <div id="alert-body" class="p-2 space-y-1.5 max-h-[60vh] overflow-y-auto">
+    {# 反馈 #10/#13：警告分级 —— 亏损/不可接=红，舱容/口径类=琥珀，一般提示=蓝 #}
+    {% for w in quote.warnings %}
+      {% set sev = 'red' if ('亏损' in w or '不可接' in w)
+                    else ('amber' if ('舱容' in w or '偏长' in w or '仅' in w or '请确认' in w or '漏维护' in w or '按 0' in w)
+                    else 'blue') %}
+      {% set box = {
+        'red':   'bg-red-50 border-red-400 text-red-900',
+        'amber': 'bg-amber-50 border-amber-400 text-amber-900',
+        'blue':  'bg-blue-50 border-blue-400 text-blue-900',
+      }[sev] %}
+      {% set icon = {
+        'red':   '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
+        'amber': '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
+        'blue':  '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V11M12 7.5h.01"/></svg>',
+      }[sev] %}
+      <div class="p-2 {{ box }} border-l-4 rounded-sm text-xs flex gap-1.5 items-start">{{ icon|safe }}<span>{{ w }}</span></div>
+    {% endfor %}
+    {% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
+    <div class="p-2 bg-amber-50 border-l-4 border-amber-400 rounded-sm text-xs text-amber-900">
+      当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
+      使成本虚高、TCE 被低估 3~11%。在上方勾选修正开关可看修正后数值。
+    </div>
+    {% endif %}
+  </div>
 </div>
+
+<button type="button" id="alert-badge"
+        class="fixed z-40 hidden items-center gap-1.5 px-2.5 py-1.5 bg-white border border-gray-300 rounded-sm shadow-lg text-xs font-medium text-gray-700 hover:bg-gray-50"
+        title="展开提示">
+  <svg class="ico ico-sm text-amber-500" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+  提示 <span id="alert-count">0</span>
+</button>
 {% endif %}
 
 <!-- ===== ③ 中部：原始数据 —— 航段排程 · 货源明细 ===== -->
@@ -504,6 +516,98 @@
     form.querySelectorAll('button').forEach(b => { b.disabled = true; });
     const btn = document.getElementById('recalc-btn');
     if (btn) btn.textContent = '重算中…';
+  });
+})();
+
+/* ===== 提示浮窗：可拖动、可关闭、有更新才重弹 =====
+   关掉时把当前告警指纹记进 sessionStorage —— 重算后内容没变就不再自动弹出，
+   变了（多了一条或少了一条）说明有新情况，才重新展开。 */
+(function () {
+  const panel = document.getElementById('alert-panel');
+  const badge = document.getElementById('alert-badge');
+  const body = document.getElementById('alert-body');
+  if (!panel || !body) return;
+
+  document.getElementById('alert-count').textContent = body.children.length;
+
+  const K_SEEN = 'ce_alerts_seen';
+  const K_POS = 'ce_alert_pos';
+  const fp = [...body.children]
+    .map(e => e.textContent.replace(/\s+/g, ' ').trim()).join('|');
+
+  function place(x, y) {
+    panel.style.left = Math.round(x) + 'px';
+    panel.style.top = Math.round(y) + 'px';
+    panel.style.right = 'auto';
+    badge.style.left = Math.round(x) + 'px';
+    badge.style.top = Math.round(y) + 'px';
+    badge.style.right = 'auto';
+  }
+  function clamp(x, y) {
+    const w = panel.offsetWidth, h = panel.offsetHeight;
+    return [Math.min(Math.max(8, x), window.innerWidth - w - 8),
+            Math.min(Math.max(8, y), window.innerHeight - h - 8)];
+  }
+  function defaultPlace() {
+    // 初始贴着右边、垂直居中
+    place(window.innerWidth - panel.offsetWidth - 16,
+          Math.max(64, (window.innerHeight - panel.offsetHeight) / 2));
+  }
+
+  function show() {
+    panel.classList.remove('hidden');
+    badge.classList.add('hidden');
+    badge.classList.remove('flex');
+  }
+  function hide() {
+    panel.classList.add('hidden');
+    badge.classList.remove('hidden');
+    badge.classList.add('flex');
+    sessionStorage.setItem(K_SEEN, fp);
+  }
+
+  if (sessionStorage.getItem(K_SEEN) === fp) hide();
+  else show();
+
+  document.getElementById('alert-close').addEventListener('click', hide);
+  badge.addEventListener('click', () => { sessionStorage.removeItem(K_SEEN); show(); });
+
+  /* 拖拽：用 pointer 事件，鼠标和触摸走同一条路 */
+  const handle = panel.querySelector('[data-drag]');
+  let dx = 0, dy = 0, dragging = false;
+  handle.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    const r = panel.getBoundingClientRect();
+    dx = e.clientX - r.left; dy = e.clientY - r.top;
+    dragging = true;
+    handle.setPointerCapture(e.pointerId);
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    e.preventDefault();
+    const [x, y] = clamp(e.clientX - dx, e.clientY - dy);
+    place(x, y);
+  });
+  handle.addEventListener('pointerup', e => {
+    if (!dragging) return;
+    dragging = false;
+    handle.releasePointerCapture(e.pointerId);
+    localStorage.setItem(K_POS, JSON.stringify(
+      {l: parseFloat(panel.style.left), t: parseFloat(panel.style.top)}));
+  });
+
+  /* 位置记住，但窗口缩小到放不下时回到默认位 */
+  const saved = JSON.parse(localStorage.getItem(K_POS) || 'null');
+  if (saved && saved.l + panel.offsetWidth < window.innerWidth
+             && saved.t + panel.offsetHeight < window.innerHeight) {
+    place(saved.l, saved.t);
+  } else {
+    defaultPlace();
+  }
+
+  window.addEventListener('resize', () => {
+    const [x, y] = clamp(parseFloat(panel.style.left) || 0, parseFloat(panel.style.top) || 0);
+    place(x, y);
   });
 })();
 
