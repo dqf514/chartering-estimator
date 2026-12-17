@@ -424,6 +424,31 @@ def test_numfmt():
     check("非数字原样返回", numfmt("abc") == "abc")
 
 
+def test_recalc_submits():
+    """重算按钮的防连点不能把提交本身掐死。
+
+    曾经的写法是在按钮 onclick 里先 disabled 自己，浏览器会连这次
+    提交一起取消 —— 按钮停在「重算中…」，一个请求都发不出去。
+    """
+    print("\n[重算提交]")
+    import re
+
+    tpl = (ROOT / "app" / "web" / "templates" / "quote.html").read_text(encoding="utf-8")
+
+    btn = re.search(r'<button[^>]*id="recalc-btn"[^>]*>', tpl)
+    check("重算按钮存在", btn is not None)
+    if btn:
+        tag = btn.group(0)
+        check("重算按钮是 submit", 'type="submit"' in tag, tag[:80])
+        check("重算按钮的 onclick 里没有禁用自己",
+              "onclick" not in tag or "disabled" not in tag.split("onclick=")[1][:200],
+              tag[:80])
+    check("防连点挂在 form 的 submit 事件上",
+          "addEventListener('submit'" in tpl,
+          "未找到 submit 监听")
+    check("提交时才改文案为「重算中…」", "重算中…" in tpl)
+
+
 def main() -> int:
     print("=" * 70)
     print("反馈整改冒烟测试")
@@ -442,6 +467,7 @@ def main() -> int:
         test_quote_export()
         test_per_day_equivalent()
         test_numfmt()
+        test_recalc_submits()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
