@@ -31,45 +31,10 @@
 <form method="post" action="/voyages/{{ voyage.id }}/save" id="main-form">
 <input type="hidden" name="payload" id="payload">
 
-<div class="grid grid-cols-1 2xl:grid-cols-2 gap-5">
+<div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] gap-3 items-start">
 
-  <!-- ===== 航线参数 ===== -->
-  <div class="card">
-    <div class="section-title">航线参数</div>
-    <div class="grid grid-cols-2 gap-3 text-sm">
-      <label class="block">
-        <span class="label">起始港</span>
-        <input id="start-port-input" class="input w-full" list="dl-ports"
-               value="{{ '' if voyage.start_port == 'ST' else voyage.start_port }}"
-               placeholder="ST（引擎口径，可留空）" autocomplete="off">
-      </label>
-      <div></div>
-    </div>
-    <details class="mt-3">
-      <summary class="text-sm text-gray-600 cursor-pointer select-none">航次级覆盖（留空 = 沿用模板默认值）</summary>
-      <div class="grid grid-cols-2 md:grid-cols-3 gap-3 mt-3 text-sm">
-        <label class="block"><span class="label">战争险附加费 ($)</span>
-          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_war_risk"
-                 value="{{ voyage.ov_war_risk|numfmt if voyage.ov_war_risk is not none else '' }}" placeholder="模板值"></label>
-        <label class="block"><span class="label">租金率 1 ($/天)</span>
-          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_rate_1"
-                 value="{{ voyage.ov_hire_rate_1|numfmt if voyage.ov_hire_rate_1 is not none else '' }}" placeholder="模板值"></label>
-        <label class="block"><span class="label">租金天数 1</span>
-          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_days_1"
-                 value="{{ voyage.ov_hire_days_1|numfmt if voyage.ov_hire_days_1 is not none else '' }}" placeholder="模板值"></label>
-        <label class="block"><span class="label">租金率 2 ($/天)</span>
-          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_rate_2"
-                 value="{{ voyage.ov_hire_rate_2|numfmt if voyage.ov_hire_rate_2 is not none else '' }}" placeholder="模板值"></label>
-        <label class="block"><span class="label">燃油单价覆盖 ($/吨)</span>
-          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_fo_price"
-                 value="{{ voyage.ov_fo_price|numfmt if voyage.ov_fo_price is not none else '' }}" placeholder="模板值"></label>
-        <label class="block"><span class="label">柴油单价覆盖 ($/吨)</span>
-          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_do_price"
-                 value="{{ voyage.ov_do_price|numfmt if voyage.ov_do_price is not none else '' }}" placeholder="模板值"></label>
-      </div>
-      <p class="text-xs text-gray-400 mt-2">只对当前航线生效，不改「主数据 → 使费与租金」模板。清空即恢复模板值。</p>
-    </details>
-  </div>
+  <!-- ============ 左列：原始数据（两张宽表） ============ -->
+  <div class="space-y-3 min-w-0">
 
   <!-- ===== 货源 ===== -->
   <div class="card">
@@ -101,6 +66,7 @@
     </datalist>
   </div>
 
+
   <!-- ===== 港口挂靠 ===== -->
   <div class="card">
     <div class="flex items-center justify-between mb-3">
@@ -123,17 +89,65 @@
     </table>
     </div>
   </div>
+
+
+  </div>
+
+  <!-- ============ 右列：参数与说明 ============ -->
+  <div class="space-y-3 min-w-0">
+
+  <!-- ===== 航线参数 ===== -->
+  <div class="card">
+    <div class="section-title">航线参数</div>
+    {# 右列本来就窄，起始港占满一行，不再留半格空位 #}
+    <div class="text-sm">
+      <label class="block">
+        <span class="label">起始港</span>
+        <input id="start-port-input" class="input w-full" list="dl-ports"
+               value="{{ '' if voyage.start_port == 'ST' else voyage.start_port }}"
+               placeholder="ST（引擎口径，可留空）" autocomplete="off">
+      </label>
+    </div>
+    <details class="mt-3">
+      <summary class="text-sm text-gray-600 cursor-pointer select-none">航次级覆盖（留空 = 沿用模板默认值）</summary>
+      <div class="grid grid-cols-2 gap-3 mt-3 text-sm">
+        <label class="block"><span class="label">战争险附加费 ($)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_war_risk"
+                 value="{{ voyage.ov_war_risk|numfmt if voyage.ov_war_risk is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">租金率 1 ($/天)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_rate_1"
+                 value="{{ voyage.ov_hire_rate_1|numfmt if voyage.ov_hire_rate_1 is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">租金天数 1</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_days_1"
+                 value="{{ voyage.ov_hire_days_1|numfmt if voyage.ov_hire_days_1 is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">租金率 2 ($/天)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_rate_2"
+                 value="{{ voyage.ov_hire_rate_2|numfmt if voyage.ov_hire_rate_2 is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">燃油单价覆盖 ($/吨)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_fo_price"
+                 value="{{ voyage.ov_fo_price|numfmt if voyage.ov_fo_price is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">柴油单价覆盖 ($/吨)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_do_price"
+                 value="{{ voyage.ov_do_price|numfmt if voyage.ov_do_price is not none else '' }}" placeholder="模板值"></label>
+      </div>
+      <p class="text-xs text-gray-400 mt-2">只对当前航线生效，不改「主数据 → 使费与租金」模板。清空即恢复模板值。</p>
+    </details>
+  </div>
+
+
+  <div class="card">
+    <div class="section-title">说明</div>
+    <ul class="text-sm text-gray-600 space-y-1 list-disc list-inside">
+      <li>装卸率没有免费公开数据源，这里用的是你在「主数据」页维护的经验值。</li>
+      <li>航距留 0 表示该港不产生海运时间（如起始港或纯挂靠）。</li>
+      <li>「类型」仅用于标注，实际压载/满载判定由引擎按原表逻辑计算。</li>
+    </ul>
+  </div>
+
+  </div>
+
 </div>
 </form>
-
-<div class="card mt-5">
-  <div class="section-title">说明</div>
-  <ul class="text-sm text-gray-600 space-y-1 list-disc list-inside">
-    <li>装卸率没有免费公开数据源，这里用的是你在「主数据」页维护的经验值。</li>
-    <li>航距留 0 表示该港不产生海运时间（如起始港或纯挂靠）。</li>
-    <li>「类型」仅用于标注，实际压载/满载判定由引擎按原表逻辑计算。</li>
-  </ul>
-</div>
 {% endblock %}
 
 {% block scripts %}
