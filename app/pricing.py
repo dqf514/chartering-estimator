@@ -52,6 +52,7 @@ class Quote:
     profit: float = 0.0
     tce: float = 0.0
     margin_pct: float = 0.0
+    total_days: float = 0.0   # 航次天数（折算日收益等效值用）
 
     # 市场对比
     market_low: Optional[float] = None
@@ -65,10 +66,15 @@ class Quote:
     warnings: list[str] = field(default_factory=list)
 
     def per_day_equivalent(self) -> float:
-        """把每计费吨报价换算成日租金等效值，便于与 TCE 对比。"""
-        if self.total_rt <= 0:
+        """按建议价成交、扣佣后的日净收入等效值（$/天）。
+
+        与租船费率对比用：日净收入高于租金率+日均成本才划算。
+        注意与 tce（再扣燃油/使费/租船后的日利润）口径不同。
+        （此前实现是写反的死代码：total_rt==0 时返回 revenue，否则 0。）
+        """
+        if self.total_days <= 0:
             return 0.0
-        return self.revenue / 1.0 if self.total_rt == 0 else 0.0
+        return self.revenue_net / self.total_days
 
 
 def compute_quote(
@@ -87,6 +93,7 @@ def compute_quote(
 
     q.total_rt = res.total_rt
     q.total_cost = res.total_cost
+    q.total_days = res.total_days
 
     if res.total_rt <= 0:
         q.warnings.append("计费吨为 0，无法计算单位报价。请先填写货源。")

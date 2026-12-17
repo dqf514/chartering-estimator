@@ -69,6 +69,14 @@ SCHEMA_UPDATES: dict[str, dict[str, str]] = {
     "voyages": {
         "notes": "TEXT DEFAULT ''",
         "updated_at": "TEXT DEFAULT ''",
+        # 航次级参数覆盖（NULL = 用全局模板）。反馈 #8：
+        # 战争险/租金/油价不再一刀切，允许按航次调整。
+        "ov_war_risk": "FLOAT",
+        "ov_hire_rate_1": "FLOAT",
+        "ov_hire_days_1": "FLOAT",
+        "ov_hire_rate_2": "FLOAT",
+        "ov_fo_price": "FLOAT",
+        "ov_do_price": "FLOAT",
     },
     "ports": {
         "is_archived": "BOOLEAN DEFAULT 0",
@@ -78,6 +86,16 @@ SCHEMA_UPDATES: dict[str, dict[str, str]] = {
     },
     "cargo_types": {
         "is_archived": "BOOLEAN DEFAULT 0",
+    },
+    "port_calls": {
+        # 反馈 #7：作业天数覆盖（NULL = 引擎按货量/装卸率自动算）
+        "workg_override": "FLOAT",
+    },
+    "quotes": {
+        # 反馈 #11：报价单号 / 客户 / 有效期
+        "quote_no": "TEXT DEFAULT ''",
+        "customer": "TEXT DEFAULT ''",
+        "valid_until": "TEXT DEFAULT ''",
     },
 }
 

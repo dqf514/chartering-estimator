@@ -71,8 +71,15 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def cache_get(key: str, ttl: int = CACHE_TTL_SECONDS) -> Optional[dict]:
-    """读缓存。"""
+def cache_get(
+    key: str, ttl: int = CACHE_TTL_SECONDS, *, allow_stale: bool = False
+) -> Optional[dict]:
+    """读缓存。
+
+    allow_stale=True：过期缓存也返回（带 _stale/_age 标记），
+    用于首屏「缓存优先」渲染 —— 断网或慢网时页面不联网干等。
+    调用方应在 note 里如实标注「旧数据」。
+    """
     p = CACHE_DIR / f"{key}.json"
     if not p.exists():
         return None
@@ -82,9 +89,23 @@ def cache_get(key: str, ttl: int = CACHE_TTL_SECONDS) -> Optional[dict]:
         return None
     age = time.time() - data.get("_ts", 0)
     if age > ttl:
-        return None
+        if not allow_stale:
+            return None
+        data["_stale"] = True
+        data["_age"] = age
     data["_cached"] = True
     return data
+
+
+def stale_note(c: dict, base: str = "") -> str:
+    """给过期缓存条目生成如实的说明文字。"""
+    age_h = (c.get("_age") or 0) / 3600.0
+    if age_h < 48:
+        ago = f"{age_h:.0f} 小时前"
+    else:
+        ago = f"{age_h / 24:.0f} 天前"
+    tag = f"缓存已过期（{ago}），显示旧值"
+    return f"{base}；{tag}" if base else tag
 
 
 def cache_put(key: str, payload: dict) -> None:

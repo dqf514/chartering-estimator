@@ -17,7 +17,7 @@ import re
 from typing import Optional
 
 from ..model import Provenance
-from .sources import FetchResult, cache_get, cache_put, fail, http_get, ok
+from .sources import FetchResult, cache_get, cache_put, fail, http_get, ok, stale_note
 
 FRED_BRENT_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 HSN_DRYBULK_FEED = "https://www.hellenicshippingnews.com/category/Dry-Bulk-Market/feed/"
@@ -26,15 +26,22 @@ HSN_DRYBULK_FEED = "https://www.hellenicshippingnews.com/category/Dry-Bulk-Marke
 _FRED_HEADERS = {"Accept": "text/csv,*/*"}
 
 
-def fetch_brent() -> FetchResult:
-    """布伦特原油现价。这是燃油成本的大盘锚，免费且可靠。"""
+def fetch_brent(*, allow_stale: bool = False) -> FetchResult:
+    """布伦特原油现价。这是燃油成本的大盘锚，免费且可靠。
+
+    allow_stale=True（首屏渲染）：缓存过期也直接用旧值，不联网干等。
+    """
     key = "brent"
-    c = cache_get(key)
+    c = cache_get(key, allow_stale=allow_stale)
     if c:
+        note = f"数据日期 {c['date']}（缓存）"
+        if c.get("_stale"):
+            note = stale_note(c, note)
         return ok(
             key, "布伦特原油", c["value"], unit="美元/桶",
             source_name="FRED", source_url=FRED_BRENT_URL,
-            note=f"数据日期 {c['date']}（缓存）",
+            note=note,
+            is_estimate=bool(c.get("_stale")),
         )
 
     text, err = http_get(
@@ -43,6 +50,14 @@ def fetch_brent() -> FetchResult:
         headers=_FRED_HEADERS,
     )
     if text is None:
+        cs = cache_get(key, allow_stale=True)
+        if cs:
+            return ok(
+                key, "布伦特原油", cs["value"], unit="美元/桶",
+                source_name="FRED", source_url=FRED_BRENT_URL,
+                note=stale_note(cs, f"数据日期 {cs['date']}"),
+                is_estimate=True,
+            )
         return fail(key, "布伦特原油", f"FRED 取数失败: {err}", source_name="FRED")
 
     # CSV 格式: observation_date,DCOILBRENTEU
@@ -63,23 +78,35 @@ def fetch_brent() -> FetchResult:
     return fail(key, "布伦特原油", "FRED 返回数据无法解析", source_name="FRED")
 
 
-def fetch_bdi() -> FetchResult:
+def fetch_bdi(*, allow_stale: bool = False) -> FetchResult:
     """波罗的海干散货指数 BDI。
 
     来源 HSN 干散货 RSS。这是**唯一**免费可得的干散货运价基准 ——
     Baltic Exchange 官网对本机 403，Drewry/Freightos 要么付费要么只有集装箱指数。
     """
     key = "bdi"
-    c = cache_get(key)
+    c = cache_get(key, allow_stale=allow_stale)
     if c:
+        note = f"{c.get('delta_text','')}（缓存）"
+        if c.get("_stale"):
+            note = stale_note(c, note)
         return ok(
             key, "BDI 干散货指数", c["value"], unit="点",
             source_name="Hellenic Shipping News", source_url=HSN_DRYBULK_FEED,
-            note=f"{c.get('delta_text','')}（缓存）",
+            note=note,
+            is_estimate=bool(c.get("_stale")),
         )
 
     text, err = http_get(HSN_DRYBULK_FEED)
     if text is None:
+        cs = cache_get(key, allow_stale=True)
+        if cs:
+            return ok(
+                key, "BDI 干散货指数", cs["value"], unit="点",
+                source_name="Hellenic Shipping News", source_url=HSN_DRYBULK_FEED,
+                note=stale_note(cs, cs.get("delta_text", "")),
+                is_estimate=True,
+            )
         return fail(key, "BDI 干散货指数", f"HSN RSS 取数失败: {err}",
                     source_name="Hellenic Shipping News")
 
@@ -272,19 +299,23 @@ def _parse_vlsfo(html: str) -> tuple[Optional[float], str]:
     return val, date_str
 
 
-def fetch_bunker_price(port: str) -> FetchResult:
+def fetch_bunker_price(port: str, *, allow_stale: bool = False) -> FetchResult:
     """抓取指定港口的 VLSFO 油价。
 
     **重要**：绝大多数港口（含尼日利亚全部、青岛、上海、Durban）没有免费价格。
     抓不到时返回失败，让上层标注为「参考价」，绝不伪造。
     """
     key = f"bunker_{port.lower().replace(' ', '-')}"
-    c = cache_get(key)
+    c = cache_get(key, allow_stale=allow_stale)
     if c:
+        note = f"{c.get('date','')}（缓存）"
+        if c.get("_stale"):
+            note = stale_note(c, note)
         return ok(
             key, f"VLSFO @{port}", c["value"], unit="美元/吨",
             source_name="Ship & Bunker", source_url=c.get("url", ""),
-            note=f"{c.get('date','')}（缓存）",
+            note=note,
+            is_estimate=bool(c.get("_stale")),
         )
 
     discovered = _discover_port_paths()
@@ -303,6 +334,14 @@ def fetch_bunker_price(port: str) -> FetchResult:
     url = f"https://shipandbunker.com{path}"
     text, err = http_get(url)
     if text is None:
+        cs = cache_get(key, allow_stale=True)
+        if cs:
+            return ok(
+                key, f"VLSFO @{port}", cs["value"], unit="美元/吨",
+                source_name="Ship & Bunker", source_url=cs.get("url", ""),
+                note=stale_note(cs, cs.get("date", "")),
+                is_estimate=True,
+            )
         return fail(
             key, f"VLSFO @{port}", f"页面不可达: {err}",
             source_name="Ship & Bunker", source_url=url,

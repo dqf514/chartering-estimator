@@ -17,7 +17,7 @@ from datetime import date
 from typing import Optional
 
 from ..model import Provenance
-from .sources import FetchResult, cache_get, cache_put, fail, http_get, ok
+from .sources import FetchResult, cache_get, cache_put, fail, http_get, ok, stale_note
 
 MARINE_URL = "https://marine-api.open-meteo.com/v1/marine"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -126,9 +126,13 @@ def fetch_season(port: str, when: Optional[date] = None) -> FetchResult:
 
 
 def fetch_wave_height(
-    port: str, days: int = 3
+    port: str, days: int = 3, *, allow_stale: bool = False
 ) -> FetchResult:
-    """抓取港口当前与未来波高。Open-Meteo，免 key。"""
+    """抓取港口当前与未来波高。Open-Meteo，免 key。
+
+    allow_stale=True（首屏渲染）：缓存过期也用旧值，并如实标注「旧数据」。
+    波高是预报值，旧数据只作参考，不影响计算。
+    """
     coords = coords_map().get(port.strip().lower())
     if not coords:
         return fail(
@@ -137,14 +141,18 @@ def fetch_wave_height(
         )
 
     key = f"wave_{port.lower()}_{days}"
-    c = cache_get(key)
+    c = cache_get(key, allow_stale=allow_stale)
     if c:
+        note = f"{c.get('note','')}（缓存）"
+        if c.get("_stale"):
+            note = stale_note(c, note)
         return ok(
             key, f"海况 @{port}", c["payload"],
             unit="米",
             source_name="Open-Meteo",
             source_url=MARINE_URL,
-            note=f"{c.get('note','')}（缓存）",
+            note=note,
+            is_estimate=bool(c.get("_stale")),
         )
 
     lat, lon = coords
@@ -160,6 +168,16 @@ def fetch_wave_height(
         },
     )
     if text is None:
+        cs = cache_get(key, allow_stale=True)
+        if cs:
+            return ok(
+                key, f"海况 @{port}", cs["payload"],
+                unit="米",
+                source_name="Open-Meteo",
+                source_url=MARINE_URL,
+                note=stale_note(cs, cs.get("note", "")),
+                is_estimate=True,
+            )
         return fail(
             key, f"海况 @{port}", f"Open-Meteo 取数失败: {err}",
             source_name="Open-Meteo",

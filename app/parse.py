@@ -172,6 +172,39 @@ def parse_pasted(
     return _filter_allowed(parsed), ""
 
 
+def _port_aliases() -> dict[str, str]:
+    """别名表：data/port_aliases.json（{"别名": "规范名"}，键小写）。
+
+    反馈 #9（同港分裂：中文别名 vs 英文规范名各存一条）—— 中文别名属于
+    **用户本地数据**，不进代码仓库（.gitignore 已排除该文件），
+    文件不存在时整个机制静默失效，不影响任何现有行为。
+    """
+    global _ALIAS_CACHE
+    if _ALIAS_CACHE is not None:
+        return _ALIAS_CACHE
+    _ALIAS_CACHE = {}
+    try:
+        import json
+
+        from . import db as database
+
+        p = database.DATA_DIR / "port_aliases.json"
+        if p.exists():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                _ALIAS_CACHE = {
+                    str(k).strip().lower(): str(val).strip()
+                    for k, val in data.items()
+                    if str(k).strip() and str(val).strip()
+                }
+    except Exception:  # noqa: BLE001
+        _ALIAS_CACHE = {}
+    return _ALIAS_CACHE
+
+
+_ALIAS_CACHE: Optional[dict[str, str]] = None
+
+
 def normalize_port(db, raw: str) -> str:
     """把模型给出的港口名对齐到主数据里的规范名。
 
@@ -193,6 +226,14 @@ def normalize_port(db, raw: str) -> str:
         known = []
 
     low = s.lower()
+
+    # 0) 本地别名表（中文/缩写 → 规范名），再按规范名对齐主数据
+    alias = _port_aliases().get(low)
+    if alias and alias.lower() != low:
+        for p in known:
+            if p.name and p.name.strip().lower() == alias.lower():
+                return p.name
+        return alias
 
     # 1) 完全一致
     for p in known:

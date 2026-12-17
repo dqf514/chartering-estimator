@@ -203,6 +203,15 @@ class Voyage(Base):
     target_margin_pct: Mapped[float] = mapped_column(Float, default=8.0)
     band_pct: Mapped[float] = mapped_column(Float, default=5.0)
 
+    # 航次级参数覆盖（反馈 #8）：NULL = 用全局使费/租金/油价模板。
+    # 战争险附加、租金两段条款、燃油单价都不再一刀切。
+    ov_war_risk: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    ov_hire_rate_1: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    ov_hire_days_1: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    ov_hire_rate_2: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    ov_fo_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    ov_do_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
     created_at: Mapped[str] = mapped_column(String(32), default=_now)
     updated_at: Mapped[str] = mapped_column(String(32), default=_now)
 
@@ -266,6 +275,8 @@ class PortCall(Base):
     waiting: Mapped[float] = mapped_column(Float, default=0.0)
     port_da: Mapped[float] = mapped_column(Float, default=0.0)
     draft_correction: Mapped[float] = mapped_column(Float, default=0.5)
+    # 作业天数覆盖（反馈 #7）：NULL = 引擎按 货量/装卸率 自动算
+    workg_override: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     voyage: Mapped["Voyage"] = relationship(back_populates="port_calls")
 
@@ -286,6 +297,11 @@ class Quote(Base):
 
     voyage_name: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[str] = mapped_column(String(32), default=_now)
+
+    # 报价单要素（反馈 #11）：单号 / 客户 / 有效期
+    quote_no: Mapped[str] = mapped_column(String(64), default="")
+    customer: Mapped[str] = mapped_column(String(128), default="")
+    valid_until: Mapped[str] = mapped_column(String(10), default="")
 
     # 结果快照
     tce: Mapped[float] = mapped_column(Float, default=0.0)

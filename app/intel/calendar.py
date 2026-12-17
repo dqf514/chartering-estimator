@@ -5,7 +5,7 @@
   - **Nager.Date 可用**：date.nager.at/api/v3/PublicHolidays/{year}/{ISO}，
     免 key，返回 JSON，2027 年数据已发布。对 NG/ZA/SG/ID 准确。
   - **中国要小心**：Nager 只返回 6 天法定节假日，**不含国庆/春节的调休安排**。
-    曹妃甸/泰州/防城港的装卸与滞期计算需要国务院实际通知，
+    中国港口的装卸与滞期计算需要国务院实际通知，
     所以中国的假期结果标 is_estimate=True 并提示人工确认。
   - Calendarific 需 key（401）、timeanddate 403 —— 都不可用。
 """
@@ -101,26 +101,32 @@ COUNTRY_CN = {
 }
 
 
-def _fetch_country_holidays(cc: str, year: int) -> tuple[Optional[list[dict]], str]:
+def _fetch_country_holidays(
+    cc: str, year: int, *, allow_stale: bool = False
+) -> tuple[Optional[list[dict]], str, bool]:
+    """返回 (假期列表, 错误, 是否旧缓存)。"""
     key = f"holidays_{cc}_{year}"
-    c = cache_get(key)
+    c = cache_get(key, allow_stale=allow_stale)
     if c:
-        return c["holidays"], ""
+        return c["holidays"], "", bool(c.get("_stale"))
 
     url = NAGER_URL.format(year=year, code=cc)
     text, err = http_get(url)
     if text is None:
-        return None, f"Nager.Date 取数失败: {err}"
+        cs = cache_get(key, allow_stale=True)
+        if cs:
+            return cs["holidays"], "", True
+        return None, f"Nager.Date 取数失败: {err}", False
 
     import json
 
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        return None, f"JSON 解析失败: {e}"
+        return None, f"JSON 解析失败: {e}", False
 
     if not isinstance(data, list):
-        return None, f"返回格式异常: {str(data)[:100]}"
+        return None, f"返回格式异常: {str(data)[:100]}", False
 
     holos = [
         {"date": d.get("date"), "name": d.get("localName") or d.get("name") or ""}
@@ -128,13 +134,15 @@ def _fetch_country_holidays(cc: str, year: int) -> tuple[Optional[list[dict]], s
         if d.get("date")
     ]
     cache_put(key, {"holidays": holos})
-    return holos, ""
+    return holos, "", False
 
 
 def fetch_port_holidays(
     ports: list[str],
     start: Optional[date] = None,
     horizon_days: int = 90,
+    *,
+    allow_stale: bool = False,
 ) -> FetchResult:
     """查一组港口在给定时间窗内的公共假期。
 
@@ -159,13 +167,15 @@ def fetch_port_holidays(
 
     by_country: dict[str, list[dict]] = {}
     errors: list[str] = []
+    used_stale = False
     for cc in need:
         merged: list[dict] = []
         for y in years:
-            holos, err = _fetch_country_holidays(cc, y)
+            holos, err, stale = _fetch_country_holidays(cc, y, allow_stale=allow_stale)
             if err:
                 errors.append(err)
                 continue
+            used_stale = used_stale or stale
             merged.extend(holos)
         if merged:
             by_country[cc] = merged
@@ -196,13 +206,15 @@ def fetch_port_holidays(
         note += f"；以下港口无国家映射，未查询: {', '.join(missing)}"
     if cn_affected:
         note += "；⚠ 中国假期仅含 6 天法定节假日，不含调休安排，请人工核对"
+    if used_stale:
+        note += "；⚠ 部分假期数据来自过期缓存（旧值），请点刷新更新"
 
     return ok(
         "port_holidays", "港口假期", result,
         source_name="Nager.Date",
         source_url="https://date.nager.at/",
         provenance=Provenance.FETCHED,
-        is_estimate=cn_affected,
+        is_estimate=cn_affected or used_stale,
         note=note,
     )
 
@@ -211,9 +223,11 @@ def holiday_conflict(
     ports: list[str],
     start: Optional[date] = None,
     horizon_days: int = 90,
+    *,
+    allow_stale: bool = False,
 ) -> FetchResult:
     """检查假期是否与航期冲突，给出提示。"""
-    res = fetch_port_holidays(ports, start, horizon_days)
+    res = fetch_port_holidays(ports, start, horizon_days, allow_stale=allow_stale)
     if not res.ok or not isinstance(res.value, dict):
         return res
 

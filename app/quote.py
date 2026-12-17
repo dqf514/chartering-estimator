@@ -47,11 +47,20 @@ class Intel:
         return sum(1 for r in self.results if not r.ok)
 
 
-def collect_intel(v: Voyage, start: Optional[date] = None) -> Intel:
+def collect_intel(
+    v: Voyage,
+    start: Optional[date] = None,
+    *,
+    allow_stale: bool = False,
+) -> Intel:
     """抓取所有能自动抓的数据。
 
     用线程池并发 —— 几个 HTTP 源串行太慢。
     任何一项失败都不影响其他项，也不会让报价算不出来。
+
+    allow_stale=True 时（首屏渲染）：缓存过期也先用旧值，不联网等待，
+    断网/慢网不会卡住页面；显式点「重算」「刷新」时才真正联网。
+    失败的任务会记进结果清单（缺口可见），不再静默吞掉。
     """
     intel = Intel()
     start = start or v.start_date
@@ -60,32 +69,51 @@ def collect_intel(v: Voyage, start: Optional[date] = None) -> Intel:
     # 加油港：从油价配置里取港口名
     bunker_ports = [name for name, _ in v.bunkers.fo_stops if name]
 
-    tasks = []
+    tasks: list[tuple[str, object]] = []
     with ThreadPoolExecutor(max_workers=6) as ex:
-        tasks.append(ex.submit(bk.fetch_brent))
-        tasks.append(ex.submit(bk.fetch_bdi))
+        def submit(label: str, fn):
+            tasks.append((label, ex.submit(fn)))
 
-        # 加油港油价（通常只有新加坡等少数港能抓到）
+        submit("布伦特原油", lambda: bk.fetch_brent(allow_stale=allow_stale))
+        submit("BDI 指数", lambda: bk.fetch_bdi(allow_stale=allow_stale))
+
+        # 加油港油价（通常只有少数枢纽港能抓到）
         for bp in dict.fromkeys(bunker_ports):
-            tasks.append(ex.submit(bk.fetch_bunker_price, bp))
+            submit(
+                f"油价 @{bp}",
+                lambda bp=bp: bk.fetch_bunker_price(bp, allow_stale=allow_stale),
+            )
 
-        tasks.append(ex.submit(cal.holiday_conflict, ports, start, 90))
+        submit(
+            "假期冲突",
+            lambda: cal.holiday_conflict(ports, start, 90, allow_stale=allow_stale),
+        )
 
         # 主要港口的海况（最多 4 个，避免超出免费配额）
         for p in list(dict.fromkeys(ports))[:4]:
-            tasks.append(ex.submit(wk.fetch_wave_height, p, 3))
+            submit(
+                f"海况 @{p}",
+                lambda p=p: wk.fetch_wave_height(p, 3, allow_stale=allow_stale),
+            )
 
         # 季节因素（静态规则表）
         for p in list(dict.fromkeys(ports))[:3]:
-            tasks.append(ex.submit(wk.fetch_season, p, start))
+            submit(f"季节因素 @{p}", lambda p=p: wk.fetch_season(p, start))
 
-        for fut in tasks:
+        for label, fut in tasks:
             try:
                 r = fut.result()
                 if r is not None:
                     intel.results.append(r)
             except Exception as e:  # noqa: BLE001
-                pass
+                # 反馈 #14.2：吞异常会让网络故障在缺口清单里隐身。
+                # 记成失败项，来源清单里如实展示。
+                from .intel.sources import fail
+
+                intel.results.append(
+                    fail(f"task_{label}", f"取数任务 · {label}",
+                         f"{type(e).__name__}: {e}")
+                )
 
     # 海况预警合成
     for r in list(intel.results):
@@ -104,17 +132,19 @@ def run_quote(
     *,
     with_intel: bool = True,
     with_ai: bool = True,
+    intel_stale: bool = False,
     db=None,
 ) -> tuple[VoyageResult, Quote, Intel]:
     """一次完整报价。
 
     db：数据库会话，用于读取「设置」页配置的 LLM 条目。
     不传则 AI 分析退回旧的 .env 单端点配置。
+    intel_stale：首屏渲染用 True —— 缓存过期也先出数，不联网干等。
     """
     fixes = fixes or QuirkFixes.all_off()
     pin = PricingInput() if pin is None else pin
 
-    intel = collect_intel(v) if with_intel else Intel()
+    intel = collect_intel(v, allow_stale=intel_stale) if with_intel else Intel()
 
     res = compute(v, fixes)
 
@@ -126,7 +156,9 @@ def run_quote(
 
     # 报价先算（纯数学，很快），这样 AI 分析能拿到真实的盈亏平衡价 ——
     # 否则传给它的是 0，模型会把「成本参数没读入」当成异常报出来。
-    quote = compute_quote(res, pin, cargo_lines=v.cargo_lines)
+    quote = compute_quote(
+        res, pin, voyage_days=res.total_days, cargo_lines=v.cargo_lines
+    )
 
     # AI 兜底判断
     if with_ai:
@@ -175,6 +207,32 @@ def _num_of(intel: Intel, key: str) -> Optional[float]:
     if r and r.ok and isinstance(r.value, (int, float)):
         return float(r.value)
     return None
+
+
+def rate_sensitivity(
+    v: Voyage, fixes: Optional[QuirkFixes] = None, factors=(0.8, 1.0, 1.2)
+) -> list[dict]:
+    """装卸率敏感性：装卸率 ×0.8 / ×1.0 / ×1.2 时的天数与 TCE。
+
+    反馈 #11：干散货报价的核心敏感性。引擎不动 —— 整个航线对象
+    深拷贝后缩放 ld_rate 重算（纯计算，毫秒级），无网络、无副作用。
+    系数 <1 = 装卸变慢（天数变多），>1 = 装卸变快。
+    """
+    fixes = fixes or QuirkFixes.all_off()
+    out: list[dict] = []
+    for f in factors:
+        vv = v.model_copy(deep=True)
+        for pc in vv.port_calls:
+            if pc.ld_rate and pc.ld_rate > 0:
+                pc.ld_rate = pc.ld_rate * f
+        r = compute(vv, fixes)
+        out.append({
+            "factor": f,
+            "days": round(r.total_days, 1),
+            "tce": round(r.tce, 0),
+            "profit": round(r.profit, 0),
+        })
+    return out
 
 
 def _apply_fetched_bunker(v: Voyage, intel: Intel) -> bool:

@@ -103,41 +103,140 @@ def voyage_to_pydantic(v: models.Voyage, db: Optional[Session] = None) -> Voyage
         except ValueError:
             pass
 
-    return Voyage(
+    cargo_lines = [
+        CargoLine(
+            cargo=c.cargo,
+            mt=c.mt,
+            rt=c.rt,
+            freight=c.freight,
+            liner_in=c.liner_in,
+            liner_out=c.liner_out,
+            comm=c.comm,
+            load_port=c.load_port,
+            disch_port=c.disch_port,
+        )
+        for c in v.cargo_lines
+    ]
+    port_calls = [
+        PortCall(
+            name=p.name,
+            kind=p.kind or "",  # type: ignore[arg-type]
+            distance_nm=p.distance_nm,
+            ld_rate=p.ld_rate,
+            waiting=p.waiting,
+            port_da=p.port_da,
+            draft_correction=p.draft_correction,
+            workg_override=p.workg_override,
+        )
+        for p in v.port_calls
+    ]
+
+    # 反馈 #6/#7：录入时的三个「假承诺」修复 —— 计费吨与港口经验值
+    # 留空时从主数据自动带出（只改内存里的计算对象，**不回写数据库**，
+    # 保持航线行原样，用户填了值随时可覆盖）。
+    if db is not None:
+        cargo_lines = _backfill_rt(cargo_lines, db)
+        port_calls = _backfill_ports(port_calls, cargo_lines, db)
+
+    voyage = Voyage(
         name=v.name,
         start_date=start,
         start_port=v.start_port or "ST",
         vessel=vp,
-        cargo_lines=[
-            CargoLine(
-                cargo=c.cargo,
-                mt=c.mt,
-                rt=c.rt,
-                freight=c.freight,
-                liner_in=c.liner_in,
-                liner_out=c.liner_out,
-                comm=c.comm,
-                load_port=c.load_port,
-                disch_port=c.disch_port,
-            )
-            for c in v.cargo_lines
-        ],
-        port_calls=[
-            PortCall(
-                name=p.name,
-                kind=p.kind or "",  # type: ignore[arg-type]
-                distance_nm=p.distance_nm,
-                ld_rate=p.ld_rate,
-                waiting=p.waiting,
-                port_da=p.port_da,
-                draft_correction=p.draft_correction,
-            )
-            for p in v.port_calls
-        ],
+        cargo_lines=cargo_lines,
+        port_calls=port_calls,
         hire=hire,
         bunkers=bunkers,
         navi=navi,
     )
+
+    # 反馈 #7/#10：航次级覆盖（留空 = 沿用模板/默认值）
+    _apply_voyage_overrides(voyage, v)
+
+    return voyage
+
+
+def _backfill_rt(cargo_lines: list[CargoLine], db: Session) -> list[CargoLine]:
+    """计费吨留空（rt<=0 且 mt>0）→ mt × 货种 wm_factor。
+
+    wm_factor 来自「主数据 → 货种」，没维护就按 1.0（W/M 吨）。
+    与 Excel 手工填 F 列的口径一致：W/M 货 rt = max(mt, 尺码吨)，
+    这里没有尺码吨数据，用最常用的 mt×系数 近似并允许手工覆盖。
+    """
+    if not cargo_lines:
+        return cargo_lines
+    factors: dict[str, float] = {}
+    try:
+        for ct in db.scalars(select(models.CargoType)):
+            if ct.name and (ct.wm_factor or 0) > 0:
+                factors[ct.name.strip().lower()] = float(ct.wm_factor)
+    except Exception:  # noqa: BLE001
+        return cargo_lines
+    for cl in cargo_lines:
+        if cl.rt <= 0 and cl.mt > 0:
+            f = factors.get(cl.cargo.strip().lower(), 1.0)
+            cl.rt = cl.mt * f
+    return cargo_lines
+
+
+def _backfill_ports(
+    port_calls: list[PortCall], cargo_lines: list[CargoLine], db: Session
+) -> list[PortCall]:
+    """港口挂靠的装卸率/等泊/装卸费留空 → 主数据默认值。
+
+    只在 db 传入时生效（计算路径），不写库。装货港用 load_rate、
+    卸货港用 discharge_rate —— 卸货港的判定：货源 disch_port 提到它，
+    或挂靠 kind=DISCHG。两者都不是的（如纯加油港）按 load_rate。
+    """
+    if not port_calls:
+        return port_calls
+    disch_names = {
+        (cl.disch_port or "").strip().lower()
+        for cl in cargo_lines
+        if cl.disch_port
+    }
+    try:
+        masters = {
+            p.name.strip().lower(): p for p in db.scalars(select(models.Port))
+        }
+    except Exception:  # noqa: BLE001
+        return port_calls
+    for pc in port_calls:
+        m = masters.get(pc.name.strip().lower())
+        if m is None:
+            continue
+        is_disch = (
+            pc.name.strip().lower() in disch_names or (pc.kind or "") == "DISCHG"
+        )
+        if pc.ld_rate <= 0:
+            rate = (m.discharge_rate if is_disch else m.load_rate) or 0.0
+            if rate > 0:
+                pc.ld_rate = float(rate)
+        if pc.waiting <= 0 and (m.default_waiting or 0) > 0:
+            pc.waiting = float(m.default_waiting)
+        if pc.port_da <= 0 and (m.default_da or 0) > 0:
+            pc.port_da = float(m.default_da)
+    return port_calls
+
+
+def _apply_voyage_overrides(voyage: Voyage, v: models.Voyage) -> None:
+    """航次级覆盖：留空的字段沿用模板/默认值，填了的覆盖。"""
+    if v.ov_war_risk is not None:
+        voyage.navi.war_risk_prem = float(v.ov_war_risk)
+    if v.ov_hire_rate_1 is not None:
+        voyage.hire.rate_1 = float(v.ov_hire_rate_1)
+    if v.ov_hire_days_1 is not None:
+        voyage.hire.days_1 = float(v.ov_hire_days_1)
+    if v.ov_hire_rate_2 is not None:
+        voyage.hire.rate_2 = float(v.ov_hire_rate_2)
+    if v.ov_fo_price is not None and voyage.bunkers.fo_stops:
+        voyage.bunkers.fo_stops = [
+            (name, float(v.ov_fo_price)) for name, _ in voyage.bunkers.fo_stops
+        ]
+    if v.ov_do_price is not None and voyage.bunkers.do_stops:
+        voyage.bunkers.do_stops = [
+            (name, float(v.ov_do_price)) for name, _ in voyage.bunkers.do_stops
+        ]
 
 
 def fixes_from(v: models.Voyage) -> QuirkFixes:
@@ -237,6 +336,7 @@ def save_voyage_detail(
                 waiting=_f(pc.get("waiting")),
                 port_da=_f(pc.get("port_da")),
                 draft_correction=_f(pc.get("draft_correction"), 0.5),
+                workg_override=_fn(pc.get("workg_override")),
             )
         )
     db.flush()
@@ -267,6 +367,15 @@ def ensure_master_rows(
         name = str(raw or "").strip()
         if not name:
             return
+        if kind == "ports":
+            # 别名归一（data/port_aliases.json，gitignored）：
+            # 中文别名输入统一落到主数据的规范名，避免同港分裂
+            try:
+                from .parse import normalize_port
+
+                name = normalize_port(db, name) or name
+            except Exception:  # noqa: BLE001
+                pass
         key = name.lower()
         table = known_ports if kind == "ports" else known_cargos
         model = models.Port if kind == "ports" else models.CargoType
@@ -312,6 +421,16 @@ def _f(v, default: float = 0.0) -> float:
         return default
 
 
+def _fn(v):
+    """可空浮点：空/无效 → None（表示「留空，用默认」），否则 float。"""
+    if v is None or v == "":
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def duplicate_voyage(
     db: Session, voyage: models.Voyage, *, new_name: str, owner_id: int
 ) -> models.Voyage:
@@ -325,6 +444,13 @@ def duplicate_voyage(
         start_port=voyage.start_port,
         start_date=voyage.start_date,
     )
+    # 航次级覆盖一并带走（覆盖本身就是这条航线的一部分）
+    nv.ov_war_risk = voyage.ov_war_risk
+    nv.ov_hire_rate_1 = voyage.ov_hire_rate_1
+    nv.ov_hire_days_1 = voyage.ov_hire_days_1
+    nv.ov_hire_rate_2 = voyage.ov_hire_rate_2
+    nv.ov_fo_price = voyage.ov_fo_price
+    nv.ov_do_price = voyage.ov_do_price
     save_voyage_detail(
         db,
         nv,
@@ -341,6 +467,7 @@ def duplicate_voyage(
                 "name": p.name, "kind": p.kind, "distance_nm": p.distance_nm,
                 "ld_rate": p.ld_rate, "waiting": p.waiting, "port_da": p.port_da,
                 "draft_correction": p.draft_correction,
+                "workg_override": p.workg_override,
             }
             for p in voyage.port_calls
         ],
