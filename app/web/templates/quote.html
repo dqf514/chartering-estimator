@@ -135,29 +135,7 @@
     </div>
   </div>
   <div id="alert-body" class="p-2 space-y-1.5 max-h-[60vh] overflow-y-auto">
-    {# 反馈 #10/#13：警告分级 —— 亏损/不可接=红，舱容/口径类=琥珀，一般提示=蓝 #}
-    {% for w in quote.warnings %}
-      {% set sev = 'red' if ('亏损' in w or '不可接' in w)
-                    else ('amber' if ('舱容' in w or '偏长' in w or '仅' in w or '请确认' in w or '漏维护' in w or '按 0' in w)
-                    else 'blue') %}
-      {% set box = {
-        'red':   'bg-red-50 border-red-400 text-red-900',
-        'amber': 'bg-amber-50 border-amber-400 text-amber-900',
-        'blue':  'bg-blue-50 border-blue-400 text-blue-900',
-      }[sev] %}
-      {% set icon = {
-        'red':   '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
-        'amber': '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
-        'blue':  '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V11M12 7.5h.01"/></svg>',
-      }[sev] %}
-      <div class="p-2 {{ box }} border-l-4 rounded-sm text-xs flex gap-1.5 items-start">{{ icon|safe }}<span>{{ w }}</span></div>
-    {% endfor %}
-    {% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
-    <div class="p-2 bg-amber-50 border-l-4 border-amber-400 rounded-sm text-xs text-amber-900">
-      当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
-      使成本虚高、TCE 被低估 3~11%。在上方勾选修正开关可看修正后数值。
-    </div>
-    {% endif %}
+    {% include "_wb_alerts.html" %}
   </div>
 </div>
 
@@ -241,116 +219,17 @@
     </div>
   </div>
 </div>
-<!-- ===== ④ 底部：结果区 —— 建议报价与汇总 · 成本构成 · 装卸率敏感性 ===== -->
-<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+<!-- ===== ④ 底部：结果区 =====
+     渲染在 _wb_results.html —— 首屏与自动重算共用同一份，
+     数字格式化只有 Jinja 一套，不存在「两边各写一遍」的漂移。 -->
+<div id="wb-results">
+  {% include "_wb_results.html" %}
+</div>
 
-  {# 建议报价 + 四个核心数字 #}
-  <div class="card border-blue-300">
-    <div class="text-xs font-medium text-gray-500">建议报价</div>
-    <div class="text-3xl font-bold text-blue-600 tracking-tight mt-0.5">
-      {{ "%.2f"|format(quote.suggested) }}
-      <span class="text-sm font-normal text-gray-500">美元/计费吨</span>
-    </div>
-    <div class="text-xs text-gray-500 mt-1">
-      区间 {{ "%.2f"|format(quote.low) }} ~ {{ "%.2f"|format(quote.high) }}
-      <span class="mx-1.5 text-gray-300">|</span>
-      底线（盈亏平衡）{{ "%.2f"|format(quote.breakeven) }}
-    </div>
-    {% if quote.competitiveness %}
-    <div class="text-xs mt-1 text-gray-700">{{ quote.competitiveness }}</div>
-    {% endif %}
-
-    {# 四个数字压成两行两列，用 1px 缝当分隔，跟表格一个调性 #}
-    <div class="grid grid-cols-2 gap-px mt-3 bg-gray-200 border border-gray-200">
-      {# 反馈 #10.4：TCE 有两个口径，标清楚，别让人拿扣租前的数去比租金 #}
-      <div class="bg-white p-2">
-        <div class="text-xs text-gray-500">TCE（扣租前）</div>
-        <div class="text-lg font-semibold tabular-nums">{{ "{:,.0f}".format(res.tce) }}
-          <span class="text-xs font-normal text-gray-400">$/天</span></div>
-        <div class="text-xs text-gray-500 mt-0.5 leading-snug">
-          扣租后 {{ "{:,.0f}".format(quote.tce) }} $/天 ·
-          按建议价日净收入 {{ "{:,.0f}".format(quote.per_day_equivalent()) }} $/天
-          {% if v.hire.rate_1 %}（租金率 {{ "{:,.0f}".format(v.hire.rate_1) }}）{% endif %}
-        </div>
-      </div>
-      <div class="bg-white p-2">
-        <div class="text-xs text-gray-500">航次天数</div>
-        <div class="text-lg font-semibold tabular-nums">{{ "%.1f"|format(res.total_days) }}
-          <span class="text-xs font-normal text-gray-400">天</span></div>
-      </div>
-      <div class="bg-white p-2">
-        <div class="text-xs text-gray-500">总计费吨</div>
-        <div class="text-lg font-semibold tabular-nums">{{ "{:,.0f}".format(res.total_rt) }}
-          <span class="text-xs font-normal text-gray-400">mt</span></div>
-      </div>
-      <div class="bg-white p-2">
-        <div class="text-xs text-gray-500">利润（按明细运价）</div>
-        <div class="text-lg font-semibold tabular-nums {{ 'text-red-600' if res.profit < 0 else 'text-green-600' }}">
-          {{ "{:,.0f}".format(res.profit) }} <span class="text-xs font-normal text-gray-400">$</span></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 成本构成 -->
-  <div class="card">
-    <div class="section-title">成本构成</div>
-    <table class="w-full">
-      <thead><tr>
-        <th class="th">项目</th><th class="th num">金额 ($)</th><th class="th num">占比</th>
-      </tr></thead>
-      <tbody>
-      {% set total = quote.cost_breakdown|sum(attribute=1) %}
-      {% for name, val in quote.cost_breakdown %}
-      <tr>
-        <td class="td">{{ name }}
-          {# 反馈 #13：占比条 —— 一眼看出大头（租船费常 60%+） #}
-          <div class="h-1 rounded bg-gray-100 mt-1 w-full">
-            <div class="h-1 rounded bg-blue-400" style="width:{{ (val/total*100)|round(1) if total else 0 }}%"></div>
-          </div>
-        </td>
-        <td class="td num">{{ "{:,.0f}".format(val) }}</td>
-        <td class="td num text-gray-500">{{ "%.1f%%"|format(val/total*100) if total else "-" }}</td>
-      </tr>
-      {% endfor %}
-      {# 合计必须用明细分解之和（含租船费）—— quote.total_cost 不含租船费，
-         用它会让「合计 100.0%」与占比列、脚注自相矛盾。 #}
-      <tr class="font-semibold bg-gray-50">
-        <td class="td">合计</td>
-        <td class="td num">{{ "{:,.0f}".format(total) }}</td>
-        <td class="td num">100.0%</td>
-      </tr>
-      </tbody>
-    </table>
-    <p class="text-xs text-gray-400 mt-2">
-      合计含租船费 —— 租船常占总成本 60% 以上，漏算会导致报价直接亏损。
-    </p>
-  </div>
-
-  <!-- 装卸率敏感性 -->
-  <div class="card">
-    <div class="section-title">装卸率敏感性</div>
-    {% if sensitivity %}
-    <p class="text-xs text-gray-500 mb-2">装卸率整体 ×0.8 / ×1.0 / ×1.2 时的天数与收益 —— 港口拥堵风险的量化参考。</p>
-    <table class="w-full">
-      <thead><tr>
-        <th class="th">装卸率</th><th class="th num">航次天数</th>
-        <th class="th num">TCE（扣租前）</th><th class="th num">利润 ($)</th>
-      </tr></thead>
-      <tbody>
-      {% for s in sensitivity %}
-      <tr {% if s.factor == 1.0 %}class="bg-gray-100 font-medium"{% endif %}>
-        <td class="td">×{{ s.factor }}</td>
-        <td class="td num">{{ "%.1f"|format(s.days) }} 天</td>
-        <td class="td num {{ 'text-red-600' if s.tce < 0 else '' }}">{{ "{:,.0f}".format(s.tce) }} $/天</td>
-        <td class="td num {{ 'text-red-600' if s.profit < 0 else 'text-gray-500' }}">{{ "{:,.0f}".format(s.profit) }} $</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <p class="text-xs text-gray-500">暂不适用。</p>
-    {% endif %}
-  </div>
+<!-- 算出列片段：输入框与算出列同在一行，整表重建会打断光标，
+     所以只给算出的格子，由 JS 按行号拷过去 -->
+<div id="wb-legs" hidden>
+  {% include "_wb_legs.html" %}
 </div>
 
 {% if history %}

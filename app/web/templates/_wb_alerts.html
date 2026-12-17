@@ -1,0 +1,30 @@
+{# ===================================================================
+   告警片段。分级（红=亏损/不可接，琥珀=需确认，蓝=提示）在**服务端**判定。
+
+   曾经这段是模板里按中文关键词做的子串匹配。如果自动重算改成前端 JS
+   拿数据自己渲染，这套判断就得在 JS 里再写一遍 —— 改了一边，
+   红色的亏损提示就会渲染成蓝色。分级留在这里，前端只搬运。
+   =================================================================== #}
+{% for w in quote.warnings %}
+  {% set sev = 'red' if ('亏损' in w or '不可接' in w)
+                else ('amber' if ('舱容' in w or '偏长' in w or '仅' in w or '请确认' in w
+                                  or '漏维护' in w or '按 0' in w or '未计入' in w)
+                else 'blue') %}
+  {% set box = {
+    'red':   'bg-red-50 border-red-400 text-red-900',
+    'amber': 'bg-amber-50 border-amber-400 text-amber-900',
+    'blue':  'bg-blue-50 border-blue-400 text-blue-900',
+  }[sev] %}
+  {% set icon = {
+    'red':   '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
+    'amber': '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
+    'blue':  '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V11M12 7.5h.01"/></svg>',
+  }[sev] %}
+  <div class="p-2 {{ box }} border-l-4 rounded-sm text-xs flex gap-1.5 items-start">{{ icon|safe }}<span>{{ w }}</span></div>
+{% endfor %}
+{% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
+<div class="p-2 bg-amber-50 border-l-4 border-amber-400 rounded-sm text-xs text-amber-900">
+  当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
+  使成本虚高、TCE 被低估 3~11%。在上方勾选修正开关可看修正后数值。
+</div>
+{% endif %}

@@ -1,0 +1,18 @@
+{# ===================================================================
+   合并表「算出列」片段。
+
+   可见的港口表里，输入框和算出列在同一行 —— 整表重建会打断正在输入的
+   光标。所以这里只给算出来的格子，JS 按行号把文字拷过去，输入区不动。
+   格式仍然只有 Jinja 这一套。
+
+   行号对应关系来自 engine._build_legs：legs[0] 是起始港，legs[1+i] 对应
+   port_calls[i]。第 12 个挂靠港引擎不认，所以这里最多 11 行。
+   =================================================================== #}
+{% for i in range([edit_rows.ports|length, 11]|min) %}
+  {% set lg = res.legs[1 + i] if (1 + i) < res.legs|length else none %}
+  <tr data-i="{{ i }}">
+    <td class="c-sea">{{ "%.2f"|format(lg.sea_days) if lg and lg.sea_days else "—" }}</td>
+    <td class="c-work">{{ "%.1f"|format(lg.workg) if lg and lg.workg else "—" }}</td>
+    <td class="c-wait">{{ "%.1f"|format(lg.waiting) if lg and lg.waiting else "—" }}</td>
+  </tr>
+{% endfor %}

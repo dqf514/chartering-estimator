@@ -1,0 +1,117 @@
+{# ===================================================================
+   结果区片段。首屏与自动重算共用这一份渲染。
+
+   存在的理由：如果自动重算改由前端 JS 拼数字，就会有**两套**格式化
+   （Jinja 一套、JS 一套），改了一边另一边悄悄不对 —— 而这工具最不能
+   出的错，就是屏幕上显示一个价、实际算出另一个价。
+   所以：数字只在这里格式化，前端只负责把渲染好的 HTML 塞进容器。
+   =================================================================== #}
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+
+  {# 建议报价 + 四个核心数字 #}
+  <div class="card border-blue-300">
+    <div class="text-xs font-medium text-gray-500">建议报价</div>
+    <div class="text-3xl font-bold text-blue-600 tracking-tight mt-0.5">
+      {{ "%.2f"|format(quote.suggested) }}
+      <span class="text-sm font-normal text-gray-500">美元/计费吨</span>
+    </div>
+    <div class="text-xs text-gray-500 mt-1">
+      区间 {{ "%.2f"|format(quote.low) }} ~ {{ "%.2f"|format(quote.high) }}
+      <span class="mx-1.5 text-gray-300">|</span>
+      底线（盈亏平衡）{{ "%.2f"|format(quote.breakeven) }}
+    </div>
+    {% if quote.competitiveness %}
+    <div class="text-xs mt-1 text-gray-700">{{ quote.competitiveness }}</div>
+    {% endif %}
+
+    <div class="grid grid-cols-2 gap-px mt-3 bg-gray-200 border border-gray-200">
+      {# 反馈 #10.4：TCE 有两个口径，标清楚，别让人拿扣租前的数去比租金 #}
+      <div class="bg-white p-2">
+        <div class="text-xs text-gray-500">TCE（扣租前）</div>
+        <div class="text-lg font-semibold tabular-nums">{{ "{:,.0f}".format(res.tce) }}
+          <span class="text-xs font-normal text-gray-400">$/天</span></div>
+        <div class="text-xs text-gray-500 mt-0.5 leading-snug">
+          扣租后 {{ "{:,.0f}".format(quote.tce) }} $/天 ·
+          按建议价日净收入 {{ "{:,.0f}".format(quote.per_day_equivalent()) }} $/天
+          {% if v.hire.rate_1 %}（租金率 {{ "{:,.0f}".format(v.hire.rate_1) }}）{% endif %}
+        </div>
+      </div>
+      <div class="bg-white p-2">
+        <div class="text-xs text-gray-500">航次天数</div>
+        <div class="text-lg font-semibold tabular-nums">{{ "%.1f"|format(res.total_days) }}
+          <span class="text-xs font-normal text-gray-400">天</span></div>
+      </div>
+      <div class="bg-white p-2">
+        <div class="text-xs text-gray-500">总计费吨</div>
+        <div class="text-lg font-semibold tabular-nums">{{ "{:,.0f}".format(res.total_rt) }}
+          <span class="text-xs font-normal text-gray-400">mt</span></div>
+      </div>
+      <div class="bg-white p-2">
+        <div class="text-xs text-gray-500">利润（按明细运价）</div>
+        <div class="text-lg font-semibold tabular-nums {{ 'text-red-600' if res.profit < 0 else 'text-green-600' }}">
+          {{ "{:,.0f}".format(res.profit) }} <span class="text-xs font-normal text-gray-400">$</span></div>
+      </div>
+    </div>
+  </div>
+
+  {# 成本构成 #}
+  <div class="card">
+    <div class="section-title">成本构成</div>
+    <table class="w-full">
+      <thead><tr>
+        <th class="th">项目</th><th class="th num">金额 ($)</th><th class="th num">占比</th>
+      </tr></thead>
+      <tbody>
+      {% set total = quote.cost_breakdown|sum(attribute=1) %}
+      {% for name, val in quote.cost_breakdown %}
+      <tr>
+        <td class="td">{{ name }}
+          {# 反馈 #13：占比条 —— 一眼看出大头（租船费常 60%+） #}
+          <div class="h-1 rounded bg-gray-100 mt-1 w-full">
+            <div class="h-1 rounded bg-blue-400" style="width:{{ (val/total*100)|round(1) if total else 0 }}%"></div>
+          </div>
+        </td>
+        <td class="td num">{{ "{:,.0f}".format(val) }}</td>
+        <td class="td num text-gray-500">{{ "%.1f%%"|format(val/total*100) if total else "-" }}</td>
+      </tr>
+      {% endfor %}
+      {# 合计必须用明细分解之和（含租船费）—— quote.total_cost 不含租船费，
+         用它会让「合计 100.0%」与占比列、脚注自相矛盾。 #}
+      <tr class="font-semibold bg-gray-50">
+        <td class="td">合计</td>
+        <td class="td num">{{ "{:,.0f}".format(total) }}</td>
+        <td class="td num">100.0%</td>
+      </tr>
+      </tbody>
+    </table>
+    <p class="text-xs text-gray-500 mt-2">
+      合计含租船费 —— 租船常占总成本 60% 以上，漏算会导致报价直接亏损。
+    </p>
+  </div>
+
+  {# 装卸率敏感性（反馈 #11） #}
+  <div class="card">
+    <div class="section-title">装卸率敏感性</div>
+    {% if sensitivity %}
+    <p class="text-xs text-gray-500 mb-2">装卸率整体 ×0.8 / ×1.0 / ×1.2 时的天数与收益 —— 港口拥堵风险的量化参考。</p>
+    <table class="w-full">
+      <thead><tr>
+        <th class="th">装卸率</th><th class="th num">航次天数</th>
+        <th class="th num">TCE（扣租前）</th><th class="th num">利润 ($)</th>
+      </tr></thead>
+      <tbody>
+      {% for s in sensitivity %}
+      <tr {% if s.factor == 1.0 %}class="bg-gray-100 font-medium"{% endif %}>
+        <td class="td">×{{ s.factor }}</td>
+        <td class="td num">{{ "%.1f"|format(s.days) }} 天</td>
+        <td class="td num {{ 'text-red-600' if s.tce < 0 else '' }}">{{ "{:,.0f}".format(s.tce) }} $/天</td>
+        <td class="td num {{ 'text-red-600' if s.profit < 0 else 'text-gray-500' }}">{{ "{:,.0f}".format(s.profit) }} $</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="text-xs text-gray-500">暂不适用。</p>
+    {% endif %}
+  </div>
+</div>

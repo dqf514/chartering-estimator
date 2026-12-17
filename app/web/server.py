@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -386,6 +387,140 @@ def logout(request: Request):
 # ------------------------------------------------------------ 报价
 
 
+# ---------------------------------------------------------------- 编辑落库
+#
+# 自动保存与整页保存必须写出**完全相同**的结果，所以两条路共用这一份。
+
+_OV_FIELDS = (
+    "ov_war_risk", "ov_hire_rate_1", "ov_hire_days_1",
+    "ov_hire_rate_2", "ov_fo_price", "ov_do_price",
+)
+
+
+def _apply_voyage_payload(db, v: models.Voyage, data: dict, *, register_master: bool = True) -> None:
+    """把前端提交的编辑载荷写进航线。原地改 ORM 对象，由调用方提交事务。
+
+    register_master=False 用于自动保存：ensure_master_rows 会把输入框里
+    **还没打完的名字**原样登记成新的主数据行。主数据是全员共享的，打「新加坡」
+    打到一半停一下，库里就会多出 S / SI / SIN 三条，而且每条都会触发一次
+    八万多行索引的地理编码扫描。自动保存只写航线自己的行，登记交给显式动作。
+
+    不登记不会造成静默按 0 算：港口不在主数据里时 _calc_gaps 会明确报
+    「不在主数据中，装卸率/等泊/装卸费按 0 计算」—— 把安静的错数换成看得见的告警。
+    """
+    if "name" in data:
+        v.name = str(data["name"])[:200]
+    if "start_date" in data:
+        v.start_date = str(data.get("start_date") or "")[:10]
+    if "vessel_id" in data:
+        sel = data.get("vessel_id")
+        try:
+            v.vessel_id = int(sel) if sel else None
+        except (TypeError, ValueError):
+            pass
+
+    cargo_lines = data.get("cargo_lines") or []
+    port_calls = data.get("port_calls") or []
+    if register_master:
+        # 反馈 #9：入库前把港口名对齐到主数据规范名（含本地别名表），
+        # 避免中文名与英文规范名在计算里各算各的。
+        for cl in cargo_lines:
+            for key in ("load_port", "disch_port"):
+                if cl.get(key):
+                    cl[key] = parse.normalize_port(db, str(cl[key]).strip())
+        for pc in port_calls:
+            if pc.get("name"):
+                pc["name"] = parse.normalize_port(db, str(pc["name"]).strip())
+        # 下拉里自由输入的新港口/货种先登记进主数据（空壳，标「待维护」），
+        # 否则按名字精确匹配的计算会静默按 0 处理。
+        repo.ensure_master_rows(db, cargo_lines, port_calls)
+    else:
+        # 不登记，但类型要收干净：kind 在 pydantic 里是 Literal，
+        # 一个 "LDG "（带空格）或中文值会让整页 500，而坏数据已经落库。
+        for pc in port_calls:
+            if str(pc.get("kind", "")) not in ("", "LDG", "BB", "DISCHG"):
+                pc["kind"] = ""
+
+    repo.save_voyage_detail(db, v, cargo_lines=cargo_lines, port_calls=port_calls)
+
+    if "start_port" in data:
+        sp = str(data.get("start_port") or "").strip()
+        v.start_port = parse.normalize_port(db, sp) if sp else "ST"
+
+    # 航次级覆盖（反馈 #7）：留空 = None = 沿用模板默认值
+    for src in _OV_FIELDS:
+        if src in data:
+            val = data.get(src)
+            if val is None or val == "":
+                setattr(v, src, None)
+            else:
+                try:
+                    setattr(v, src, float(val))
+                except (TypeError, ValueError):
+                    setattr(v, src, None)
+
+    # 必须先 flush 再 expire —— 反过来会把还没落库的赋值（上面这些标量）
+    # 直接丢掉，全部变回 None，而且不报错。
+    db.flush()
+    db.expire_all()
+
+
+def _raw_port_inputs(v_orm) -> list[dict]:
+    """取**库里存的原始**挂靠港值。
+
+    不能取回填后的值：留空就是要留空，回填出来的经验值只做 placeholder。
+    否则一自动保存，「留空=自动取主数据」就被写死成硬编码了。
+    """
+    return [
+        {
+            "name": pc.name or "",
+            "kind": pc.kind or "",
+            "distance_nm": pc.distance_nm or 0,
+            "ld_rate": pc.ld_rate or 0,
+            "waiting": pc.waiting or 0,
+            "port_da": pc.port_da or 0,
+            # 吃水/天气修正漏传会变成 0，航速从 11.5 跳到 12.0，
+            # 每段海运天数少约 4%，报价更便宜且没有任何提示
+            "draft_correction": (
+                pc.draft_correction if pc.draft_correction is not None else 0.5
+            ),
+            "workg_override": pc.workg_override,
+        }
+        for pc in v_orm.port_calls
+    ]
+
+
+def _dropped_ports(v_orm) -> int:
+    """引擎只认前 11 个挂靠港，多出来的会被静默丢弃 —— 必须说破。"""
+    return max(0, len(v_orm.port_calls) - 11)
+
+
+def _edit_rows(v_orm) -> dict:
+    """可编辑表格的初值：取**库里存的原始**值，不取回填后的。
+
+    留空就是要留空。回填出来的经验值只做 placeholder（灰字提示），
+    否则一自动保存就把「留空 = 自动取主数据」写死成硬编码了 ——
+    以后改主数据默认值，这条航线纹丝不动。
+    """
+    return {
+        "cargo": [
+            {
+                "cargo": c.cargo or "",
+                "mt": c.mt or 0,
+                "rt": c.rt or 0,
+                "freight": c.freight or 0,
+                "liner_in": c.liner_in or 0,
+                "liner_out": c.liner_out or 0,
+                "comm": c.comm or 0,
+                "load_port": c.load_port or "",
+                "disch_port": c.disch_port or "",
+            }
+            for c in v_orm.cargo_lines
+        ],
+        "ports": _raw_port_inputs(v_orm),
+    }
+
+
 def _extra_warnings(pyd, res, voyage_orm) -> list[str]:
     """报价之外还要补的告警：舱容超限、主数据缺口。
 
@@ -395,6 +530,12 @@ def _extra_warnings(pyd, res, voyage_orm) -> list[str]:
     """
     out = list(_capacity_warnings(pyd, res))
     out.extend(_calc_gaps(pyd, voyage_orm))
+    dropped = _dropped_ports(voyage_orm)
+    if dropped:
+        out.append(
+            f"有 {dropped} 个挂靠港未计入航次：原始模型表的排程区只有 11 行，"
+            f"第 12 个起引擎不认。要减港，或拆成两条航线。"
+        )
     return out
 
 
@@ -427,6 +568,20 @@ def _apply_cached_bunker(pyd) -> bool:
     return changed
 
 
+def _recalc(pyd, fixes, voyage_orm, margin, band):
+    """几条渲染路径共用的「算一次」。
+
+    首屏、整页重算、自动重算都从这里走 —— 各写各的 run_quote 调用，
+    迟早有一处的 with_intel 或告警跟别人不一样，而用户看不出来。
+    """
+    res, quote, intel = run_quote(
+        pyd, fixes, PricingInput(target_margin_pct=margin, band_pct=band),
+        with_intel=False, with_ai=False,
+    )
+    quote.warnings.extend(_extra_warnings(pyd, res, voyage_orm))
+    return res, quote, intel, rate_sensitivity(pyd, fixes)
+
+
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request, voyage_id: str = ""):
     u = _user(request)
@@ -449,11 +604,27 @@ def index(request: Request, voyage_id: str = ""):
 
         pyd = repo.voyage_to_pydantic(target, db)
         fixes = repo.fixes_from(target)
+        # 可编辑表格的初值必须在会话内取（出了会话就脱离实例）
+        edit_rows = _edit_rows(target)
+        vessels = list(db.scalars(
+            select(models.Vessel)
+            .where(models.Vessel.is_archived.is_(False))
+            .order_by(models.Vessel.name)))
+        ports = list(db.scalars(
+            select(models.Port)
+            .where(models.Port.is_archived.is_(False))
+            .order_by(models.Port.name)))
+        cargos = list(db.scalars(
+            select(models.CargoType)
+            .where(models.CargoType.is_archived.is_(False))
+            .order_by(models.CargoType.name)))
 
     # AI 分析默认**不在页面加载时跑** —— 本地 35B 推理模型实测要 40~50 秒，
     # 挂在首屏会让整个报价页卡住。改成点按钮按需触发（/api/ai-analyze）。
-    # intel_stale=True（反馈 #12.8）：首屏行情走「过期缓存优先」，
-    # 断网/慢网页面也能秒开；显式点「重算」「刷新」才真正联网取数。
+    #
+    # 这里仍然真联网取数（intel_stale=True，缓存优先）：首屏要给用户最新的
+    # 行情与实测油价。代价是缓存缺失时会等网络 —— 但它与自动重算的差别
+    # 只有一处，就是油价，而油价那边已经由 _apply_cached_bunker 对齐。
     res, quote, intel = run_quote(
         pyd, fixes,
         PricingInput(
@@ -482,6 +653,10 @@ def index(request: Request, voyage_id: str = ""):
             fixes=fixes,
             history=_recent_quotes(u.id, limit=8),
             sensitivity=sensitivity,
+            edit_rows=edit_rows,
+            vessels=vessels,
+            ports=ports,
+            cargos=cargos,
         ),
     )
 
@@ -604,6 +779,19 @@ def post_quote(
             db.flush()
 
         pyd = repo.voyage_to_pydantic(target, db)
+        edit_rows = _edit_rows(target)
+        vessels = list(db.scalars(
+            select(models.Vessel)
+            .where(models.Vessel.is_archived.is_(False))
+            .order_by(models.Vessel.name)))
+        ports = list(db.scalars(
+            select(models.Port)
+            .where(models.Port.is_archived.is_(False))
+            .order_by(models.Port.name)))
+        cargos = list(db.scalars(
+            select(models.CargoType)
+            .where(models.CargoType.is_archived.is_(False))
+            .order_by(models.CargoType.name)))
 
     # 反馈 #10.6：FO/DO 价格分开覆盖，留空(0)=不覆盖
     if fo_price > 0:
@@ -679,6 +867,10 @@ def post_quote(
             fixes=fixes,
             history=_recent_quotes(u.id),
             sensitivity=sensitivity,
+            edit_rows=edit_rows,
+            vessels=vessels,
+            ports=ports,
+            cargos=cargos,
             param_state={
                 "target_margin": target_margin,
                 "band": band,
@@ -900,7 +1092,11 @@ def voyage_edit(request: Request, vid: int):
 
 @app.post("/voyages/{vid}/save", response_class=HTMLResponse)
 def voyage_save(request: Request, vid: int, payload: str = Form(...)):
-    """保存货源与港口挂靠。payload 是 JSON。"""
+    """保存货源与港口挂靠。payload 是 JSON。
+
+    编辑逻辑与 /api/voyage/{vid}/live 共用 `_apply_voyage_payload` —— 两条路
+    必须写出同样的结果。这条路由留着当无 JS 时的兜底。
+    """
     u = _user(request)
     if u is None:
         return RedirectResponse("/login", status_code=303)
@@ -913,61 +1109,110 @@ def voyage_save(request: Request, vid: int, payload: str = Form(...)):
         v = db.get(models.Voyage, vid)
         if v is None or v.owner_id != u.id:
             return RedirectResponse("/voyages", status_code=303)
-        if "name" in data:
-            v.name = str(data["name"])[:200]
-        if "start_date" in data:
-            v.start_date = str(data.get("start_date") or "")[:10]
-        if "vessel_id" in data:
-            sel = data.get("vessel_id")
+        _apply_voyage_payload(db, v, data)
+    return RedirectResponse(f"/?voyage_id={vid}&saved=1", status_code=303)
+
+
+@app.post("/api/voyage/{vid}/live")
+async def api_voyage_live(request: Request, vid: int):
+    """工作台自动保存 + 自动重算。返回**渲染好的 HTML 片段**。
+
+    与 POST /quote 刻意有三点不同：
+      1. 不写 models.Quote 历史 —— 打字停手就记一条会刷爆报价历史，
+         历史只由「定稿」按钮产生
+      2. with_intel=False —— 编辑时不联网，油价吃缓存（与首屏同源）
+      3. 返回 HTML 片段而不是数据 —— 数字格式化与告警分级**只有 Jinja 一套**。
+         若改由前端 JS 拼数字，就等于有两套格式化器要靠人肉对齐，
+         改了一边另一边悄悄不对，而这是报价工具最不能出的错。
+    """
+    u = _user(request)
+    if u is None:
+        return JSONResponse({"ok": False, "msg": "未登录"}, status_code=401)
+    try:
+        data = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": "请求体非法"}, status_code=400)
+
+    seq = data.get("seq", 0)
+    params = data.get("params") or {}
+    fixes_in = params.get("fixes") or {}
+
+    # 写与读分开两个会话：写事务不该在算报价期间一直开着
+    with database.session_scope() as db:
+        v = db.get(models.Voyage, vid)
+        if v is None or v.owner_id != u.id:
+            # API 路由绝不能重定向：fetch() 会跟着跳，把一整页 HTML
+            # 当成结果交给打补丁的代码
+            return JSONResponse({"ok": False, "msg": "航线不存在"}, status_code=404)
+        # 自动保存不登记主数据（详见 _apply_voyage_payload）
+        _apply_voyage_payload(db, v, data, register_master=False)
+
+        # persist 才落地利润率/波段/口径开关 —— 与 post_quote 同一套语义
+        if params.get("persist"):
             try:
-                v.vessel_id = int(sel) if sel else None
+                v.target_margin_pct = float(params.get("target_margin"))
+                v.band_pct = float(params.get("band"))
             except (TypeError, ValueError):
                 pass
+            v.fix_drop_first_leg = bool(fixes_in.get("drop_first_leg"))
+            v.fix_dedupe_port_da = bool(fixes_in.get("dedupe_port_da"))
+            v.fix_dedupe_cargo_claim = bool(fixes_in.get("dedupe_cargo_claim"))
+            v.fix_use_curve = bool(fixes_in.get("use_curve"))
 
-        # 反馈 #9：入库前把港口名对齐到主数据规范名（含本地别名表），
-        # 避免中文名与英文规范名在计算里各算各的。
-        cargo_lines = data.get("cargo_lines", [])
-        port_calls = data.get("port_calls", [])
-        for cl in cargo_lines:
-            for key in ("load_port", "disch_port"):
-                if cl.get(key):
-                    cl[key] = parse.normalize_port(db, str(cl[key]).strip())
-        for pc in port_calls:
-            if pc.get("name"):
-                pc["name"] = parse.normalize_port(db, str(pc["name"]).strip())
+    with database.session_scope() as db:
+        v = db.get(models.Voyage, vid)
+        pyd = repo.voyage_to_pydantic(v, db)
+        edit_rows = _edit_rows(v)
+        margin0, band0 = v.target_margin_pct, v.band_pct
+        fixes0 = repo.fixes_from(v)
 
-        # 下拉里自由输入的新港口/货种先登记进主数据（空壳，标「待维护」），
-        # 否则按名字精确匹配的计算会静默按 0 处理。
-        repo.ensure_master_rows(db, cargo_lines, port_calls)
-        repo.save_voyage_detail(
-            db, v,
-            cargo_lines=cargo_lines,
-            port_calls=port_calls,
-        )
-        if "start_port" in data:
-            sp = str(data.get("start_port") or "").strip()
-            v.start_port = parse.normalize_port(db, sp) if sp else "ST"
+    def _num(raw, fallback):
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return fallback
 
-        # 航次级覆盖（反馈 #7）：留空 = None = 沿用模板默认值
-        ov_map = {
-            "ov_war_risk": "ov_war_risk",
-            "ov_hire_rate_1": "ov_hire_rate_1",
-            "ov_hire_days_1": "ov_hire_days_1",
-            "ov_hire_rate_2": "ov_hire_rate_2",
-            "ov_fo_price": "ov_fo_price",
-            "ov_do_price": "ov_do_price",
-        }
-        for src, dst in ov_map.items():
-            if src in data:
-                val = data.get(src)
-                if val is None or val == "":
-                    setattr(v, dst, None)
-                else:
-                    try:
-                        setattr(v, dst, float(val))
-                    except (TypeError, ValueError):
-                        setattr(v, dst, None)
-    return RedirectResponse(f"/voyages/{vid}?saved=1", status_code=303)
+    margin, band = _num(params.get("target_margin"), margin0), _num(params.get("band"), band0)
+
+    def _pos(x):
+        try:
+            f = float(x)
+            return f if f > 0 else None
+        except (TypeError, ValueError):
+            return None
+
+    fo, do = _pos(params.get("fo_price")), _pos(params.get("do_price"))
+    if fo is not None:
+        pyd.bunkers.fo_stops = [(n, fo) for n, _ in pyd.bunkers.fo_stops]
+    if do is not None:
+        pyd.bunkers.do_stops = [(n, do) for n, _ in pyd.bunkers.do_stops]
+    if fo is None:
+        _apply_cached_bunker(pyd)   # 与首屏同一个油价来源
+
+    fixes = QuirkFixes(
+        drop_first_leg_days=bool(fixes_in.get("drop_first_leg", fixes0.drop_first_leg_days)),
+        dedupe_port_da=bool(fixes_in.get("dedupe_port_da", fixes0.dedupe_port_da)),
+        dedupe_cargo_claim=bool(fixes_in.get("dedupe_cargo_claim", fixes0.dedupe_cargo_claim)),
+        use_consumption_curve=bool(fixes_in.get("use_curve", fixes0.use_consumption_curve)),
+    )
+
+    res, quote, _intel, sensitivity = _recalc(pyd, fixes, v, margin, band)
+
+    ctx = dict(
+        request=request, user=u, current=v, v=pyd, res=res, quote=quote,
+        fixes=fixes, sensitivity=sensitivity, edit_rows=edit_rows,
+        ports=[], cargos=[], vessels=[],
+    )
+    return {
+        "ok": True,
+        "seq": seq,
+        "saved_at": datetime.now().strftime("%H:%M:%S"),
+        "name": v.name,
+        "results": templates.get_template("_wb_results.html").render(**ctx),
+        "alerts": templates.get_template("_wb_alerts.html").render(**ctx),
+        "legs": templates.get_template("_wb_legs.html").render(**ctx),
+        "alert_count": len(quote.warnings),
+    }
 
 
 @app.post("/voyages/{vid}/delete")
