@@ -32,79 +32,108 @@
   </div>
 </div>
 
-<!-- ===== 报价主卡 ===== -->
-<div class="bg-white border border-blue-200 rounded-lg shadow-sm p-4 mb-4">
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-    <div>
-      <div class="text-xs font-medium text-gray-500">建议报价</div>
-      <div class="text-4xl font-bold text-blue-600 tracking-tight mt-1">
-        {{ "%.2f"|format(quote.suggested) }}
-        <span class="text-sm font-normal text-gray-500">美元/计费吨</span>
-      </div>
-      <div class="text-xs text-gray-500 mt-1.5">
-        区间 {{ "%.2f"|format(quote.low) }} ~ {{ "%.2f"|format(quote.high) }}
-        <span class="mx-2 text-gray-300">|</span>
-        底线（盈亏平衡）{{ "%.2f"|format(quote.breakeven) }}
-      </div>
-      {% if quote.competitiveness %}
-      <div class="text-xs mt-1 text-gray-700">{{ quote.competitiveness }}</div>
-      {% endif %}
-    </div>
-    <div class="space-y-2">
-      {# 反馈 #10/#13：警告分级 —— 亏损/不可接=红，舱容/口径类=琥珀，一般提示=蓝 #}
-      {% for w in quote.warnings %}
-        {% set sev = 'red' if ('亏损' in w or '不可接' in w)
-                      else ('amber' if ('舱容' in w or '偏长' in w or '仅' in w or '请确认' in w or '漏维护' in w or '按 0' in w)
-                      else 'blue') %}
-        {% set box = {
-          'red':   'bg-red-50 border-red-400 text-red-900',
-          'amber': 'bg-amber-50 border-amber-400 text-amber-900',
-          'blue':  'bg-blue-50 border-blue-400 text-blue-900',
-        }[sev] %}
-        {% set icon = {
-          'red':   '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
-          'amber': '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
-          'blue':  '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V11M12 7.5h.01"/></svg>',
-        }[sev] %}
-        <div class="p-2.5 {{ box }} border-l-4 rounded text-xs flex gap-1.5 items-start">{{ icon|safe }}<span>{{ w }}</span></div>
-      {% endfor %}
-      {% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
-      <div class="p-2.5 bg-amber-50 border-l-4 border-amber-400 rounded text-xs text-amber-900">
-        当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
-        使成本虚高、TCE 被低估 3~11%。在下方勾选修正开关可看修正后数值。
-      </div>
-      {% endif %}
-    </div>
-  </div>
-</div>
+<!-- ===== 上方横向三分：报价与核心数字 · 装卸率敏感性 · 告警 ===== -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-3 mb-4">
 
-<!-- ===== KPI ===== -->
-<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-  <div class="card">
-    {# 反馈 #10.4：TCE 有两个口径，标清楚，别让人拿扣租前的数去比租金 #}
-    <div class="text-xs text-gray-500 mb-0.5">TCE（扣租前）</div>
-    <div class="text-xl font-semibold tabular-nums">{{ "{:,.0f}".format(res.tce) }}
-      <span class="text-xs font-normal text-gray-400">$/天</span></div>
-    <div class="text-xs text-gray-400 mt-0.5">
-      扣租后 {{ "{:,.0f}".format(quote.tce) }} $/天 ·
-      按建议价日净收入 {{ "{:,.0f}".format(quote.per_day_equivalent()) }} $/天
-      {% if v.hire.rate_1 %}（租金率 {{ "{:,.0f}".format(v.hire.rate_1) }}）{% endif %}
+  {# ---- 左：建议报价 + 四个核心数字（原来分成一张主卡加一排 KPI，合成一块） ---- #}
+  <div class="card border-blue-300">
+    <div class="text-xs font-medium text-gray-500">建议报价</div>
+    <div class="text-3xl font-bold text-blue-600 tracking-tight mt-0.5">
+      {{ "%.2f"|format(quote.suggested) }}
+      <span class="text-sm font-normal text-gray-500">美元/计费吨</span>
+    </div>
+    <div class="text-xs text-gray-500 mt-1">
+      区间 {{ "%.2f"|format(quote.low) }} ~ {{ "%.2f"|format(quote.high) }}
+      <span class="mx-1.5 text-gray-300">|</span>
+      底线（盈亏平衡）{{ "%.2f"|format(quote.breakeven) }}
+    </div>
+    {% if quote.competitiveness %}
+    <div class="text-xs mt-1 text-gray-700">{{ quote.competitiveness }}</div>
+    {% endif %}
+
+    {# 四个数字压成两行两列，用 1px 缝当分隔，跟表格一个调性 #}
+    <div class="grid grid-cols-2 gap-px mt-3 bg-gray-200 border border-gray-200">
+      {# 反馈 #10.4：TCE 有两个口径，标清楚，别让人拿扣租前的数去比租金 #}
+      <div class="bg-white p-2">
+        <div class="text-xs text-gray-500">TCE（扣租前）</div>
+        <div class="text-lg font-semibold tabular-nums">{{ "{:,.0f}".format(res.tce) }}
+          <span class="text-xs font-normal text-gray-400">$/天</span></div>
+        <div class="text-xs text-gray-500 mt-0.5 leading-snug">
+          扣租后 {{ "{:,.0f}".format(quote.tce) }} $/天 ·
+          按建议价日净收入 {{ "{:,.0f}".format(quote.per_day_equivalent()) }} $/天
+          {% if v.hire.rate_1 %}（租金率 {{ "{:,.0f}".format(v.hire.rate_1) }}）{% endif %}
+        </div>
+      </div>
+      <div class="bg-white p-2">
+        <div class="text-xs text-gray-500">航次天数</div>
+        <div class="text-lg font-semibold tabular-nums">{{ "%.1f"|format(res.total_days) }}
+          <span class="text-xs font-normal text-gray-400">天</span></div>
+      </div>
+      <div class="bg-white p-2">
+        <div class="text-xs text-gray-500">总计费吨</div>
+        <div class="text-lg font-semibold tabular-nums">{{ "{:,.0f}".format(res.total_rt) }}
+          <span class="text-xs font-normal text-gray-400">mt</span></div>
+      </div>
+      <div class="bg-white p-2">
+        <div class="text-xs text-gray-500">利润（按明细运价）</div>
+        <div class="text-lg font-semibold tabular-nums {{ 'text-red-600' if res.profit < 0 else 'text-green-600' }}">
+          {{ "{:,.0f}".format(res.profit) }} <span class="text-xs font-normal text-gray-400">$</span></div>
+      </div>
     </div>
   </div>
-  <div class="card">
-    <div class="text-xs text-gray-500 mb-0.5">航次天数</div>
-    <div class="text-xl font-semibold tabular-nums">{{ "%.1f"|format(res.total_days) }}
-      <span class="text-xs font-normal text-gray-400">天</span></div>
+
+  {# ---- 中：装卸率敏感性（反馈 #11，从页面底部提上来）
+     窄屏上排序号靠后 —— 手机上要先看报价、再看告警，敏感性最后 ---- #}
+  <div class="card order-3 lg:order-2">
+    <div class="section-title">装卸率敏感性</div>
+    {% if sensitivity %}
+    <p class="text-xs text-gray-500 mb-2">装卸率整体 ×0.8 / ×1.0 / ×1.2 时的天数与收益 —— 港口拥堵风险的量化参考。</p>
+    <table class="w-full">
+      <thead><tr>
+        <th class="th">装卸率</th><th class="th num">航次天数</th>
+        <th class="th num">TCE（扣租前）</th><th class="th num">利润 ($)</th>
+      </tr></thead>
+      <tbody>
+      {% for s in sensitivity %}
+      <tr {% if s.factor == 1.0 %}class="bg-gray-100 font-medium"{% endif %}>
+        <td class="td">×{{ s.factor }}</td>
+        <td class="td num">{{ "%.1f"|format(s.days) }} 天</td>
+        <td class="td num {{ 'text-red-600' if s.tce < 0 else '' }}">{{ "{:,.0f}".format(s.tce) }} $/天</td>
+        <td class="td num {{ 'text-red-600' if s.profit < 0 else 'text-gray-500' }}">{{ "{:,.0f}".format(s.profit) }} $</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="text-xs text-gray-500">暂不适用。</p>
+    {% endif %}
   </div>
-  <div class="card">
-    <div class="text-xs text-gray-500 mb-0.5">总计费吨</div>
-    <div class="text-xl font-semibold tabular-nums">{{ "{:,.0f}".format(res.total_rt) }}
-      <span class="text-xs font-normal text-gray-400">mt</span></div>
-  </div>
-  <div class="card">
-    <div class="text-xs text-gray-500 mb-0.5">利润（按明细运价）</div>
-    <div class="text-xl font-semibold tabular-nums {{ 'text-red-600' if res.profit < 0 else 'text-green-600' }}">
-      {{ "{:,.0f}".format(res.profit) }} <span class="text-xs font-normal text-gray-400">$</span></div>
+
+  {# ---- 右：告警与口径说明 ---- #}
+  <div class="space-y-2 min-w-0 order-2 lg:order-3">
+    {# 反馈 #10/#13：警告分级 —— 亏损/不可接=红，舱容/口径类=琥珀，一般提示=蓝 #}
+    {% for w in quote.warnings %}
+      {% set sev = 'red' if ('亏损' in w or '不可接' in w)
+                    else ('amber' if ('舱容' in w or '偏长' in w or '仅' in w or '请确认' in w or '漏维护' in w or '按 0' in w)
+                    else 'blue') %}
+      {% set box = {
+        'red':   'bg-red-50 border-red-400 text-red-900',
+        'amber': 'bg-amber-50 border-amber-400 text-amber-900',
+        'blue':  'bg-blue-50 border-blue-400 text-blue-900',
+      }[sev] %}
+      {% set icon = {
+        'red':   '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
+        'amber': '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
+        'blue':  '<svg class="ico ico-sm mt-0.5" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5V11M12 7.5h.01"/></svg>',
+      }[sev] %}
+      <div class="p-2.5 {{ box }} border-l-4 rounded-sm text-xs flex gap-1.5 items-start">{{ icon|safe }}<span>{{ w }}</span></div>
+    {% endfor %}
+    {% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
+    <div class="p-2.5 bg-amber-50 border-l-4 border-amber-400 rounded-sm text-xs text-amber-900">
+      当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
+      使成本虚高、TCE 被低估 3~11%。在下方勾选修正开关可看修正后数值。
+    </div>
+    {% endif %}
   </div>
 </div>
 
@@ -299,32 +328,6 @@
   </div>
 </div>
 </form>
-
-<!-- ===== 装卸率敏感性（反馈 #11） ===== -->
-{% if sensitivity %}
-<div class="card mt-4">
-  <div class="section-title">装卸率敏感性</div>
-  <p class="text-xs text-gray-400 mb-2">装卸率整体 ×0.8 / ×1.0 / ×1.2 时的天数与收益 —— 港口拥堵风险的量化参考。</p>
-  <div class="overflow-x-auto">
-  <table class="w-full" style="max-width:560px">
-    <thead><tr>
-      <th class="th">装卸率</th><th class="th num">航次天数</th>
-      <th class="th num">TCE（扣租前）</th><th class="th num">利润（按明细运价）</th>
-    </tr></thead>
-    <tbody>
-    {% for s in sensitivity %}
-    <tr {% if s.factor == 1.0 %}class="bg-gray-50 font-medium"{% endif %}>
-      <td class="td">×{{ s.factor }}</td>
-      <td class="td num">{{ "%.1f"|format(s.days) }} 天</td>
-      <td class="td num {{ 'text-red-600' if s.tce < 0 else '' }}">{{ "{:,.0f}".format(s.tce) }} $/天</td>
-      <td class="td num {{ 'text-red-600' if s.profit < 0 else 'text-gray-500' }}">{{ "{:,.0f}".format(s.profit) }} $</td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </div>
-</div>
-{% endif %}
 
 {% if history %}
 <div class="card mt-4">
