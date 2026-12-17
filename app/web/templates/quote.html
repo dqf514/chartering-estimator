@@ -51,10 +51,18 @@
       {% endif %}
     </div>
     <div class="space-y-2">
+      {# 反馈 #10/#13：警告分级 —— 亏损/不可接=红，舱容/口径类=琥珀，一般提示=蓝 #}
       {% for w in quote.warnings %}
-      <div class="p-2.5 bg-amber-50 border-l-4 border-amber-400 rounded text-xs text-amber-900">
-        ⚠ {{ w }}
-      </div>
+        {% set sev = 'red' if ('亏损' in w or '不可接' in w)
+                      else ('amber' if ('舱容' in w or '偏长' in w or '仅' in w or '请确认' in w or '漏维护' in w or '按 0' in w)
+                      else 'blue') %}
+        {% set box = {
+          'red':   'bg-red-50 border-red-400 text-red-900',
+          'amber': 'bg-amber-50 border-amber-400 text-amber-900',
+          'blue':  'bg-blue-50 border-blue-400 text-blue-900',
+        }[sev] %}
+        {% set icon = {'red': '⛔', 'amber': '⚠', 'blue': 'ℹ'}[sev] %}
+        <div class="p-2.5 {{ box }} border-l-4 rounded text-xs">{{ icon }} {{ w }}</div>
       {% endfor %}
       {% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
       <div class="p-2.5 bg-amber-50 border-l-4 border-amber-400 rounded text-xs text-amber-900">
@@ -69,9 +77,15 @@
 <!-- ===== KPI ===== -->
 <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
   <div class="card">
-    <div class="text-xs text-gray-500 mb-0.5">TCE（日收益）</div>
+    {# 反馈 #10.4：TCE 有两个口径，标清楚，别让人拿扣租前的数去比租金 #}
+    <div class="text-xs text-gray-500 mb-0.5">TCE（扣租前）</div>
     <div class="text-xl font-semibold tabular-nums">{{ "{:,.0f}".format(res.tce) }}
       <span class="text-xs font-normal text-gray-400">$/天</span></div>
+    <div class="text-xs text-gray-400 mt-0.5">
+      扣租后 {{ "{:,.0f}".format(quote.tce) }} $/天 ·
+      按建议价日净收入 {{ "{:,.0f}".format(quote.per_day_equivalent()) }} $/天
+      {% if v.hire.rate_1 %}（租金率 {{ "{:,.0f}".format(v.hire.rate_1) }}）{% endif %}
+    </div>
   </div>
   <div class="card">
     <div class="text-xs text-gray-500 mb-0.5">航次天数</div>
@@ -107,7 +121,12 @@
       {% set total = quote.cost_breakdown|sum(attribute=1) %}
       {% for name, val in quote.cost_breakdown %}
       <tr>
-        <td class="td">{{ name }}</td>
+        <td class="td">{{ name }}
+          {# 反馈 #13：占比条 —— 一眼看出大头（租船费常 60%+） #}
+          <div class="h-1 rounded bg-gray-100 mt-1 w-full">
+            <div class="h-1 rounded bg-blue-400" style="width:{{ (val/total*100)|round(1) if total else 0 }}%"></div>
+          </div>
+        </td>
         <td class="td num">{{ "{:,.0f}".format(val) }}</td>
         <td class="td num text-gray-500">{{ "%.1f%%"|format(val/total*100) if total else "-" }}</td>
       </tr>
@@ -136,10 +155,18 @@
         <th class="th num">作业</th><th class="th num">等泊</th>
       </tr></thead>
       <tbody>
+      {% set leg_total = (res.sea_days + res.work_days + res.waiting_days) or 1 %}
       {% for lg in res.legs %}
         {% if lg.port or lg.distance_nm %}
+        {% set lg_days = (lg.sea_days or 0) + (lg.workg or 0) + (lg.waiting or 0) %}
         <tr>
-          <td class="td">{{ lg.port or "—" }}</td>
+          <td class="td">
+            {# 反馈 #12.4：ST 是行话，界面翻译掉（引擎口径不动） #}
+            {% if (lg.port or '')|upper == 'ST' %}起始港{% else %}{{ lg.port or "—" }}{% endif %}
+            <div class="h-1 rounded bg-gray-100 mt-1">
+              <div class="h-1 rounded bg-cyan-400" style="width:{{ (lg_days/leg_total*100)|round(1) }}%"></div>
+            </div>
+          </td>
           <td class="td num text-gray-500">{{ "%.0f"|format(lg.distance_nm) }}</td>
           <td class="td num">{{ "%.2f"|format(lg.sea_days) if lg.sea_days else "—" }}</td>
           <td class="td num">{{ "%.1f"|format(lg.workg) if lg.workg else "—" }}</td>
@@ -157,6 +184,9 @@
       </tbody>
     </table>
     </div>
+    <p class="text-xs text-gray-400 mt-2">
+      压载段按满载参数估算（沿用原表口径）。
+    </p>
   </div>
 
   <!-- 货源 + 报价参数 -->
@@ -184,20 +214,43 @@
     </div>
 
     <div class="section-title">报价参数</div>
-    <div class="grid grid-cols-3 gap-2 mb-3">
+    {# param_state：POST 重算后回填用户输入；GET 首屏用航线存的默认值 #}
+    {% set ps = (param_state if param_state else {}) %}
+    <div class="grid grid-cols-3 gap-2 mb-2">
       <div>
         <label class="label">目标利润率 %</label>
         <input class="input" type="number" name="target_margin"
-               value="{{ current.target_margin_pct }}" step="0.5">
+               value="{{ ps.get('target_margin', current.target_margin_pct) }}" step="0.5">
       </div>
       <div>
         <label class="label">区间浮动 %</label>
         <input class="input" type="number" name="band"
-               value="{{ current.band_pct }}" step="0.5">
+               value="{{ ps.get('band', current.band_pct) }}" step="0.5">
       </div>
       <div>
-        <label class="label">燃油单价覆盖</label>
-        <input class="input" type="number" name="fo_price" value="0" step="1">
+        <label class="label">燃油单价 $/吨</label>
+        <input class="input" type="number" name="fo_price" step="1"
+               value="{{ ps.get('fo_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
+      </div>
+      <div>
+        <label class="label">柴油单价 $/吨</label>
+        <input class="input" type="number" name="do_price" step="1"
+               value="{{ ps.get('do_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
+      </div>
+      <div>
+        <label class="label">报价单号</label>
+        <input class="input" type="text" name="quote_no" maxlength="40"
+               value="{{ ps.get('quote_no', '') if ps else '' }}" placeholder="留空自动生成">
+      </div>
+      <div>
+        <label class="label">客户</label>
+        <input class="input" type="text" name="customer" maxlength="80"
+               value="{{ ps.get('customer', '') if ps else '' }}" placeholder="可选">
+      </div>
+      <div>
+        <label class="label">报价有效期至</label>
+        <input class="input" type="date" name="valid_until"
+               value="{{ ps.get('valid_until', '') if ps else '' }}">
       </div>
     </div>
 
@@ -222,33 +275,73 @@
                {% if fixes.use_consumption_curve %}checked{% endif %}>
         用实际油耗曲线替代固定 20.5t/天
       </label>
+      <label class="flex items-center gap-1.5 text-gray-700">
+        <input type="checkbox" name="persist" value="1"
+               {% if ps.get('persist') %}checked{% endif %}>
+        把利润率/口径开关保存为航线默认
+        <span class="text-gray-400">（不勾=只试算，不改航线）</span>
+      </label>
     </div>
 
     <div class="flex gap-2">
-      <button class="btn-primary flex-1" type="submit">重算报价</button>
+      <button class="btn-primary flex-1" type="submit" id="recalc-btn" onclick="this.disabled=true;this.textContent='重算中…';this.form.querySelectorAll('button').forEach(b=>b.disabled=true)">重算报价</button>
       <button class="btn-ghost" type="button" onclick="toggleIntel(this)">不取数快算</button>
+      <button class="btn-ghost" type="button" onclick="window.print()" aria-label="打印报价单">🖨 打印</button>
       <input type="hidden" name="with_intel" id="with-intel" value="1">
     </div>
+    <p class="text-xs text-gray-400 mt-2">
+      也可以 <a class="underline" href="/quote/export?voyage_id={{ current.id }}">导出 CSV</a>（Excel 直接打开）。
+    </p>
   </div>
 </div>
 </form>
+
+<!-- ===== 装卸率敏感性（反馈 #11） ===== -->
+{% if sensitivity %}
+<div class="card mt-4">
+  <div class="section-title">装卸率敏感性</div>
+  <p class="text-xs text-gray-400 mb-2">装卸率整体 ×0.8 / ×1.0 / ×1.2 时的天数与收益 —— 港口拥堵风险的量化参考。</p>
+  <table class="w-full" style="max-width:560px">
+    <thead><tr>
+      <th class="th">装卸率</th><th class="th num">航次天数</th>
+      <th class="th num">TCE（扣租前）</th><th class="th num">利润（按明细运价）</th>
+    </tr></thead>
+    <tbody>
+    {% for s in sensitivity %}
+    <tr {% if s.factor == 1.0 %}class="bg-gray-50 font-medium"{% endif %}>
+      <td class="td">×{{ s.factor }}</td>
+      <td class="td num">{{ "%.1f"|format(s.days) }} 天</td>
+      <td class="td num {{ 'text-red-600' if s.tce < 0 else '' }}">{{ "{:,.0f}".format(s.tce) }} $/天</td>
+      <td class="td num {{ 'text-red-600' if s.profit < 0 else 'text-gray-500' }}">{{ "{:,.0f}".format(s.profit) }} $</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 
 {% if history %}
 <div class="card mt-4">
   <div class="section-title">我的报价历史</div>
   <table class="w-full">
     <thead><tr>
-      <th class="th">时间</th><th class="th">航线</th><th class="th num">建议报价</th>
-      <th class="th num">盈亏平衡</th><th class="th num">TCE</th>
+      <th class="th">时间</th><th class="th">单号 / 客户</th><th class="th">航线</th>
+      <th class="th num">建议报价</th><th class="th num">盈亏平衡</th>
+      <th class="th num">TCE(扣租前)</th><th class="th">有效期至</th>
     </tr></thead>
     <tbody>
     {% for h in history %}
     <tr>
       <td class="td text-gray-500 text-xs">{{ h.created_at[:16].replace('T',' ') }}</td>
+      <td class="td text-xs">
+        {{ h.quote_no or "—" }}
+        {% if h.customer %}<span class="text-gray-500">· {{ h.customer }}</span>{% endif %}
+      </td>
       <td class="td">{{ h.voyage_name }}</td>
       <td class="td num font-medium">{{ "%.2f"|format(h.suggested) }}</td>
       <td class="td num text-gray-500">{{ "%.2f"|format(h.breakeven) }}</td>
       <td class="td num text-gray-500">{{ "{:,.0f}".format(h.tce) }}</td>
+      <td class="td text-xs text-gray-500">{{ h.valid_until or "—" }}</td>
     </tr>
     {% endfor %}
     </tbody>
@@ -263,10 +356,18 @@
 <div class="pt-1 border-t border-gray-200">
   <div class="text-xs font-medium text-gray-500 mb-2">参考工具</div>
   <div class="grid grid-cols-2 gap-1.5">
-    <button type="button" class="btn-ghost btn-sm" onclick="openTool('paste')">📋 粘贴识别</button>
-    <button type="button" class="btn-ghost btn-sm" onclick="openTool('ai')">🤖 AI 分析</button>
-    <button type="button" class="btn-ghost btn-sm" onclick="openTool('fetch')">📡 取数结果</button>
-    <button type="button" class="btn-ghost btn-sm" onclick="openTool('sources')">📎 来源清单</button>
+    <button type="button" class="btn-ghost btn-sm flex items-center gap-1" onclick="openTool('paste')">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/></svg>
+      粘贴识别</button>
+    <button type="button" class="btn-ghost btn-sm flex items-center gap-1" onclick="openTool('ai')">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2a4 4 0 0 1 4 4c0 1.5-.8 2.8-2 3.5V11h3a4 4 0 0 1 4 4v1h-2v-1a2 2 0 0 0-2-2h-3v2.5c1.2.7 2 2 2 3.5a4 4 0 0 1-8 0c0-1.5.8-2.8 2-3.5V13H7a2 2 0 0 0-2 2v1H3v-1a4 4 0 0 1 4-4h3V9.5c-1.2-.7-2-2-2-3.5a4 4 0 0 1 4-4z"/></svg>
+      AI 分析</button>
+    <button type="button" class="btn-ghost btn-sm flex items-center gap-1" onclick="openTool('fetch')">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12h4l3-9 4 18 3-9h6"/></svg>
+      取数结果</button>
+    <button type="button" class="btn-ghost btn-sm flex items-center gap-1" onclick="openTool('sources')">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+      来源清单</button>
   </div>
   <p class="text-xs text-gray-400 mt-1.5">参考工具不参与报价计算，用完即关。</p>
 </div>

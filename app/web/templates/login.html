@@ -41,12 +41,13 @@
     <form method="post" action="/register" id="form-reg" class="hidden">
       <div class="mb-3">
         <label class="label">用户名</label>
-        <input class="input" name="username" autocomplete="off">
+        <input class="input" name="username" required autocomplete="off">
       </div>
       <div class="mb-4">
         <label class="label">密码</label>
-        <input class="input" type="password" name="password" autocomplete="new-password">
-        <p class="text-xs text-gray-500 mt-1">至少 4 位。用于区分不同使用者，历史报价按用户隔离。</p>
+        <input class="input" type="password" name="password" required minlength="8"
+               autocomplete="new-password">
+        <p class="text-xs text-gray-500 mt-1">至少 8 位。用于区分不同使用者，历史报价按用户隔离。</p>
       </div>
       <button class="btn-primary w-full" type="submit">创建账号并登录</button>
     </form>

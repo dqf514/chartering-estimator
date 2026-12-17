@@ -2,10 +2,24 @@
 {% block title %}编辑 · {{ voyage.name }}{% endblock %}
 
 {% block content %}
+{% if request.query_params.get('saved') %}
+<div class="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+  ✓ 已保存 —— 报价页刷新后即按新数据计算
+</div>
+{% endif %}
+
 <div class="flex items-center justify-between mb-5 flex-wrap gap-3">
-  <div>
-    <h1 class="text-xl font-semibold text-gray-900">{{ voyage.name }}</h1>
-    <p class="text-sm text-gray-500 mt-0.5">改动后立即影响报价结果</p>
+  <div class="flex items-center gap-3 flex-wrap">
+    <input id="voyage-name-input" class="input text-lg font-semibold w-64"
+           value="{{ voyage.name }}" aria-label="航线名称">
+    <select id="vessel-select" class="input text-sm w-44" aria-label="绑定船舶">
+      <option value="">— 不绑定船舶（默认参数）—</option>
+      {% for ves in vessels %}
+      <option value="{{ ves.id }}" {% if voyage.vessel_id == ves.id %}selected{% endif %}>{{ ves.name }}</option>
+      {% endfor %}
+    </select>
+    <input id="start-date-input" type="date" class="input text-sm w-40"
+           value="{{ voyage.start_date or '' }}" aria-label="预计开航日期">
   </div>
   <div class="flex gap-2">
     <a href="/?voyage_id={{ voyage.id }}" class="btn-ghost">去报价</a>
@@ -15,9 +29,46 @@
 
 <form method="post" action="/voyages/{{ voyage.id }}/save" id="main-form">
 <input type="hidden" name="payload" id="payload">
-<input type="hidden" name="start_port" id="start-port" value="{{ voyage.start_port }}">
 
 <div class="grid grid-cols-1 2xl:grid-cols-2 gap-5">
+
+  <!-- ===== 航线参数 ===== -->
+  <div class="card">
+    <div class="section-title">航线参数</div>
+    <div class="grid grid-cols-2 gap-3 text-sm">
+      <label class="block">
+        <span class="label">起始港</span>
+        <input id="start-port-input" class="input w-full" list="dl-ports"
+               value="{{ '' if voyage.start_port == 'ST' else voyage.start_port }}"
+               placeholder="ST（引擎口径，可留空）" autocomplete="off">
+      </label>
+      <div></div>
+    </div>
+    <details class="mt-3">
+      <summary class="text-sm text-gray-600 cursor-pointer select-none">航次级覆盖（留空 = 沿用模板默认值）</summary>
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-3 mt-3 text-sm">
+        <label class="block"><span class="label">战争险附加费 ($)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_war_risk"
+                 value="{{ voyage.ov_war_risk if voyage.ov_war_risk is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">租金率 1 ($/天)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_rate_1"
+                 value="{{ voyage.ov_hire_rate_1 if voyage.ov_hire_rate_1 is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">租金天数 1</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_days_1"
+                 value="{{ voyage.ov_hire_days_1 if voyage.ov_hire_days_1 is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">租金率 2 ($/天)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_rate_2"
+                 value="{{ voyage.ov_hire_rate_2 if voyage.ov_hire_rate_2 is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">燃油单价覆盖 ($/吨)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_fo_price"
+                 value="{{ voyage.ov_fo_price if voyage.ov_fo_price is not none else '' }}" placeholder="模板值"></label>
+        <label class="block"><span class="label">柴油单价覆盖 ($/吨)</span>
+          <input type="number" step="any" class="input w-full ov-input" data-ov="ov_do_price"
+                 value="{{ voyage.ov_do_price if voyage.ov_do_price is not none else '' }}" placeholder="模板值"></label>
+      </div>
+      <p class="text-xs text-gray-400 mt-2">只对当前航线生效，不改「主数据 → 使费与租金」模板。清空即恢复模板值。</p>
+    </details>
+  </div>
 
   <!-- ===== 货源 ===== -->
   <div class="card">
@@ -26,14 +77,16 @@
       <button class="btn-ghost btn-sm" type="button" onclick="addCargo()">+ 添加一行</button>
     </div>
     <p class="text-xs text-gray-400 mb-3">
-      计费吨(W/M)留空则按实际吨计。运价单位为美元/吨。
-      港口/货种可从下拉选择，也可直接输入 —— <b>新名字保存后自动登记进主数据</b>（备注标「待维护」），有空再补装卸率等经验值。
+      计费吨留空 → 自动按 <b>实际吨 × 货种系数</b>（主数据「货种」页的 W/M 系数，未维护按 1.0）。
+      运价/佣金留空 → 选货种时自动带出主数据默认值。
+      港口/货种可从下拉选择或直接输入 —— <b>新名字保存后自动登记进主数据</b>（备注标「待维护」），有空再补经验值。
     </p>
     <div class="overflow-x-auto">
     <table class="w-full" id="cargo-table">
       <thead><tr>
         <th class="th">货种</th><th class="th num">实际吨</th><th class="th num">计费吨</th>
-        <th class="th num">运价</th><th class="th num">佣金</th>
+        <th class="th num">运价</th><th class="th num">Lin.in</th><th class="th num">Lin.out</th>
+        <th class="th num">佣金</th>
         <th class="th">装港</th><th class="th">卸港</th><th class="th"></th>
       </tr></thead>
       <tbody id="cargo-body"></tbody>
@@ -54,15 +107,15 @@
       <button class="btn-ghost btn-sm" type="button" onclick="addPort()">+ 添加一行</button>
     </div>
     <p class="text-xs text-gray-400 mb-3">
-      ⚠ 顺序即挂靠顺序。装卸率留空则按港口主数据的值；等泊与装卸费可在主数据里设默认值。
-      新港口名保存后自动登记进主数据，待维护。
+      ⚠ 顺序即挂靠顺序。装卸率/等泊/装卸费<b>留空 → 自动取港口主数据默认值</b>；
+      「作业天」留空 = 引擎自动算，填了才覆盖。新港口名保存后自动登记进主数据，待维护。
     </p>
     <div class="overflow-x-auto">
     <table class="w-full">
       <thead><tr>
         <th class="th">港口</th><th class="th">类型</th><th class="th num">航距(nm)</th>
         <th class="th num">装卸率</th><th class="th num">等泊天</th>
-        <th class="th num">装卸费</th><th class="th"></th>
+        <th class="th num">装卸费</th><th class="th num">作业天覆盖</th><th class="th"></th>
       </tr></thead>
       <tbody id="port-body"></tbody>
     </table>
@@ -85,18 +138,30 @@
 <script>
 const CARGO = {{ cargo_lines | tojson }};
 const PORTS = {{ port_calls | tojson }};
+// 货种主数据：{小化名: {freight, comm, wm}} —— 选货种时带出默认值
+const CARGO_MASTER = {};
+{% for c in cargos %}
+CARGO_MASTER[{{ c.name | tojson }}.toLowerCase()] = {
+  freight: {{ c.default_freight }}, comm: {{ c.default_comm }}, wm: {{ c.wm_factor }},
+};
+{% endfor %}
 
-const PORT_OPTIONS = [{% for p in ports %}"{{ p.name }}"{% if not loop.last %},{% endif %}{% endfor %}];
-const CARGO_OPTIONS = [{% for c in cargos %}"{{ c.name }}"{% if not loop.last %},{% endif %}{% endfor %}];
+let DIRTY = false;
+window.addEventListener('beforeunload', e => {
+  if (DIRTY) { e.preventDefault(); e.returnValue = ''; }
+});
+function markDirty() { DIRTY = true; }
 
 function inp(v, attrs = '') {
   const val = (v === null || v === undefined) ? '' : v;
   return `<input class="input text-xs py-1 ${attrs}" value="${val}" ${attrs}>`;
 }
 
-function numCell(v, w = '72px') {
+// 反馈 #2（P0）：数字输入框必须带 data-f/data-i，否则监听器拿不到字段名，
+// 输入的数字永远进不了数组 —— 保存即丢。
+function numCell(v, w, field, index) {
   return `<td class="td p-1"><input type="number" step="any" class="input text-xs py-1"
-          style="width:${w}" value="${v ?? ''}"></td>`;
+          style="width:${w}" data-f="${field}" data-i="${index}" value="${v ?? ''}"></td>`;
 }
 
 function renderCargo() {
@@ -105,9 +170,11 @@ function renderCargo() {
     <tr>
       <td class="td p-1"><input class="input text-xs py-1" list="dl-cargo"
         style="width:110px" data-f="cargo" data-i="${i}" value="${r.cargo ?? ''}"></td>
-      ${numCell(r.mt)}
-      ${numCell(r.rt)}
-      ${numCell(r.freight)}
+      ${numCell(r.mt, '72px', 'mt', i)}
+      ${numCell(r.rt, '72px', 'rt', i)}
+      ${numCell(r.freight, '64px', 'freight', i)}
+      ${numCell(r.liner_in, '60px', 'liner_in', i)}
+      ${numCell(r.liner_out, '60px', 'liner_out', i)}
       <td class="td p-1"><input type="number" step="0.001" class="input text-xs py-1"
         style="width:64px" data-f="comm" data-i="${i}" value="${r.comm ?? ''}"></td>
       <td class="td p-1"><input class="input text-xs py-1" list="dl-ports"
@@ -121,7 +188,23 @@ function renderCargo() {
   tb.querySelectorAll('input').forEach(el => {
     el.addEventListener('input', e => {
       const i = +e.target.dataset.i, f = e.target.dataset.f;
+      markDirty();
       if (f) CARGO[i][f] = e.target.value;
+      // 货种变化 → 带出主数据默认运价/佣金（只填空格，不覆盖已输入值）
+      if (f === 'cargo') {
+        const m = CARGO_MASTER[e.target.value.trim().toLowerCase()];
+        if (m) {
+          const row = e.target.closest('tr');
+          if (!CARGO[i].freight && m.freight > 0) {
+            CARGO[i].freight = m.freight;
+            row.querySelector('[data-f="freight"]').value = m.freight;
+          }
+          if (!CARGO[i].comm && m.comm > 0) {
+            CARGO[i].comm = m.comm;
+            row.querySelector('[data-f="comm"]').value = m.comm;
+          }
+        }
+      }
     });
   });
 }
@@ -138,13 +221,14 @@ function renderPorts() {
             `<option value="${k}" ${r.kind === k ? 'selected' : ''}>${k || '—'}</option>`).join('')}
         </select>
       </td>
-      ${numCell(r.distance_nm)}
-      ${numCell(r.ld_rate, '84px')}
-      ${numCell(r.waiting)}
-      ${numCell(r.port_da, '90px')}
+      ${numCell(r.distance_nm, '72px', 'distance_nm', i)}
+      ${numCell(r.ld_rate, '84px', 'ld_rate', i)}
+      ${numCell(r.waiting, '72px', 'waiting', i)}
+      ${numCell(r.port_da, '90px', 'port_da', i)}
+      ${numCell(r.workg_override, '80px', 'workg_override', i)}
       <td class="td p-1">
-        <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},-1)">↑</button>
-        <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},1)">↓</button>
+        <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},-1)" aria-label="上移">↑</button>
+        <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},1)" aria-label="下移">↓</button>
         <button type="button" class="btn-danger btn-sm" onclick="delPort(${i})">删</button>
       </td>
     </tr>`).join('');
@@ -153,49 +237,68 @@ function renderPorts() {
     const ev = el.tagName === 'SELECT' ? 'change' : 'input';
     el.addEventListener(ev, e => {
       const i = +e.target.dataset.i, f = e.target.dataset.f;
+      markDirty();
       if (f) PORTS[i][f] = e.target.value;
     });
   });
 }
 
 function addCargo() {
-  CARGO.push({cargo:'', mt:'', rt:'', freight:'', comm:'', load_port:'', disch_port:''});
+  CARGO.push({cargo:'', mt:'', rt:'', freight:'', liner_in:'', liner_out:'', comm:'',
+              load_port:'', disch_port:''});
   renderCargo();
 }
-function delCargo(i) { CARGO.splice(i, 1); renderCargo(); }
+function delCargo(i) { CARGO.splice(i, 1); renderCargo(); markDirty(); }
 function addPort() {
   PORTS.push({name:'', kind:'', distance_nm:'', ld_rate:'', waiting:'',
-              port_da:'', draft_correction:0.5});
+              port_da:'', draft_correction:0.5, workg_override:null});
   renderPorts();
 }
-function delPort(i) { PORTS.splice(i, 1); renderPorts(); }
+function delPort(i) { PORTS.splice(i, 1); renderPorts(); markDirty(); }
 function movePort(i, d) {
   const j = i + d;
   if (j < 0 || j >= PORTS.length) return;
   [PORTS[i], PORTS[j]] = [PORTS[j], PORTS[i]];
-  renderPorts();
+  renderPorts(); markDirty();
 }
 
 function saveAll() {
-  // 数值字段转 number，空串转 0
+  // 数值字段转 number，空串转 0；workg_override 例外：空 = null（自动算）
   const numify = (rows, fields) => rows.map(r => {
     const o = {...r};
     for (const f of fields) {
       const v = o[f];
       o[f] = (v === '' || v === null || v === undefined) ? 0 : (isNaN(+v) ? v : +v);
     }
+    if ('workg_override' in o) {
+      const w = o.workg_override;
+      o.workg_override = (w === '' || w === null || w === undefined) ? null
+                       : (isNaN(+w) ? null : +w);
+    }
     return o;
   });
 
-  const payload = JSON.stringify({
-    name: document.getElementById('voyage-name-input')?.value,
-    start_port: document.getElementById('start-port').value,
-    cargo_lines: numify(CARGO, ['mt','rt','freight','comm']),
+  const payload = {
+    name: document.getElementById('voyage-name-input').value,
+    vessel_id: document.getElementById('vessel-select').value,
+    start_date: document.getElementById('start-date-input').value,
+    start_port: document.getElementById('start-port-input').value.trim(),
+    cargo_lines: numify(CARGO, ['mt','rt','freight','liner_in','liner_out','comm']),
     port_calls: numify(PORTS, ['distance_nm','ld_rate','waiting','port_da','draft_correction']),
+  };
+  document.querySelectorAll('.ov-input').forEach(el => {
+    payload[el.dataset.ov] = el.value;
   });
-  document.getElementById('payload').value = payload;
+  document.getElementById('payload').value = JSON.stringify(payload);
+  DIRTY = false;
   document.getElementById('main-form').submit();
 }
+
+document.getElementById('voyage-name-input').addEventListener('input', markDirty);
+document.getElementById('vessel-select').addEventListener('change', markDirty);
+document.getElementById('start-date-input').addEventListener('change', markDirty);
+document.getElementById('start-port-input').addEventListener('input', markDirty);
+document.querySelectorAll('.ov-input').forEach(el => el.addEventListener('input', markDirty));
 
 renderCargo();
 renderPorts();

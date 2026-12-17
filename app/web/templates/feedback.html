@@ -2,6 +2,8 @@
 {% block title %}反馈{% endblock %}
 
 {% block content %}
+{# 反馈 #12.5：类别用中文显示，别再露 bug/data 这种内部键 #}
+{% set CAT_LABEL = {'bug':'缺陷', 'data':'数据问题', 'feature':'功能建议', 'calc':'计算口径'} %}
 <h1 class="text-xl font-semibold text-gray-900 mb-1">反馈队列</h1>
 <p class="text-sm text-gray-500 mb-5">
   像 PR 一样评审：提交 → 待评审 → 采纳/驳回。可附截图，也可推成 GitHub Issue。
@@ -48,7 +50,7 @@
     <div class="flex items-center justify-between mb-3">
       <div class="section-title mb-0">队列（{{ items|length }}）</div>
       <div class="flex gap-1">
-        {% for s, label in [('', '全部'), ('pending','待评审'), ('accepted','已采纳'), ('rejected','已驳回')] %}
+        {% for s, label in [('', '全部'), ('pending','待评审'), ('accepted','已采纳'), ('done','已完成'), ('rejected','已驳回')] %}
         <a href="/feedback?status={{ s }}"
            class="btn-sm {{ 'btn-primary' if cur_status == s else 'btn-ghost' }}">{{ label }}</a>
         {% endfor %}
@@ -65,11 +67,12 @@
           <div class="flex-1 min-w-0">
             <div class="font-medium text-gray-900">#{{ f.id }} {{ f.title }}</div>
             <div class="flex gap-2 items-center mt-1 text-xs text-gray-500 flex-wrap">
-              <span class="chip-gray">{{ f.category }}</span>
+              <span class="chip-gray">{{ CAT_LABEL.get(f.category, f.category) }}</span>
               {% if f.status == 'pending' %}<span class="chip-warn">待评审</span>
               {% elif f.status == 'accepted' %}<span class="chip-ok">已采纳</span>
               {% elif f.status == 'rejected' %}<span class="chip-bad">已驳回</span>
-              {% else %}<span class="chip-ok">已完成</span>{% endif %}
+              {% elif f.status == 'done' %}<span class="chip-ok">已完成</span>
+              {% else %}<span class="chip-gray">{{ f.status }}</span>{% endif %}
               <span>{{ f.created_at[:16].replace('T',' ') }}</span>
               {% if f.pushed_issue_url %}
               <a href="{{ f.pushed_issue_url }}" target="_blank"
@@ -91,23 +94,29 @@
           </div>
 
           {% if user.is_admin %}
-          <div class="flex flex-col gap-1.5">
-            {% if f.status == 'pending' %}
-            <form method="post" action="/feedback/{{ f.id }}/review" class="inline">
-              <input type="hidden" name="status" value="accepted">
-              <button class="btn-ghost btn-sm w-full" type="submit">采纳</button>
+          {# 反馈回复机制：状态 + 评审意见一起提交，任何状态都可复评 #}
+          <details class="shrink-0">
+            <summary class="btn-ghost btn-sm cursor-pointer list-none text-center">评审 / 回复</summary>
+            <form method="post" action="/feedback/{{ f.id }}/review"
+                  class="mt-2 w-64 space-y-2 p-2 border border-gray-200 rounded-lg bg-gray-50">
+              <select name="status" class="input text-xs">
+                {% for s, label in [('pending','待评审'), ('accepted','采纳'),
+                                    ('done','已完成'), ('rejected','驳回')] %}
+                <option value="{{ s }}" {% if f.status == s %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              <textarea name="note" rows="3" class="input text-xs"
+                        placeholder="回复/评审意见（会显示在条目上）">{{ f.review_note or '' }}</textarea>
+              <div class="flex gap-1.5">
+                <button class="btn-primary btn-sm flex-1" type="submit">保存</button>
+                <button class="btn-ghost btn-sm" type="button"
+                        onclick="pushIssue({{ f.id }}, this)">推 GitHub</button>
+              </div>
             </form>
-            <form method="post" action="/feedback/{{ f.id }}/review" class="inline">
-              <input type="hidden" name="status" value="rejected">
-              <button class="btn-danger btn-sm w-full" type="submit">驳回</button>
-            </form>
-            {% endif %}
-            <button class="btn-ghost btn-sm" type="button"
-                    onclick="pushIssue({{ f.id }}, this)">推 GitHub</button>
-          </div>
+          </details>
           {% else %}
           <div class="text-xs text-gray-400 whitespace-nowrap">
-            {% if f.status == 'pending' %}待评审（评审仅管理员）{% else %}{{ f.status }}{% endif %}
+            {% if f.status == 'pending' %}待评审（评审仅管理员）{% endif %}
           </div>
           {% endif %}
         </div>

@@ -17,7 +17,7 @@
     <form method="post" action="/voyages/new">
       <div class="mb-3">
         <label class="label">航线名称</label>
-        <input class="input" name="name" required placeholder="例：曹妃甸-拉各斯 12月">
+        <input class="input" name="name" required placeholder="例：甲港—乙港 12月">
       </div>
       <div class="mb-3">
         <label class="label">船舶</label>
@@ -28,9 +28,13 @@
           {% endfor %}
         </select>
       </div>
+      <div class="mb-3">
+        <label class="label">预计开航日期</label>
+        <input class="input" type="date" name="start_date">
+      </div>
       <div class="mb-4">
         <label class="label">起始港</label>
-        <input class="input" name="start_port" value="ST">
+        <input class="input" name="start_port" value="ST" title="ST 为引擎口径的起始标记，可留空">
       </div>
       <button class="btn-primary w-full" type="submit">创建</button>
     </form>
@@ -45,16 +49,18 @@
     <div class="overflow-x-auto">
     <table class="w-full">
       <thead><tr>
-        <th class="th">航线</th><th class="th">起始港</th><th class="th">更新时间</th><th class="th">操作</th>
+        <th class="th">航线</th><th class="th">起始</th><th class="th">更新时间</th><th class="th">操作</th>
       </tr></thead>
       <tbody>
-      {% for v in voyages %}
+      {% for row in vessel_rows %}
+      {% set v = row.v %}
       <tr>
         <td class="td">
           <a href="/?voyage_id={{ v.id }}" class="text-blue-600 hover:underline font-medium">
             {{ v.name }}</a>
+          {% if v.start_date %}<div class="text-xs text-gray-400">开航 {{ v.start_date }}</div>{% endif %}
         </td>
-        <td class="td text-gray-500">{{ v.start_port }}</td>
+        <td class="td text-gray-500">{{ row.start_display }}</td>
         <td class="td text-gray-400 text-xs">{{ (v.updated_at or v.created_at)[:16].replace('T',' ') }}</td>
         <td class="td">
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -65,7 +71,7 @@
               <button class="btn-ghost btn-sm" type="submit">复制</button>
             </form>
             <form method="post" action="/voyages/{{ v.id }}/delete" class="inline"
-                  onsubmit="return confirm('删除航线「{{ v.name }}」？此操作不可撤销。')">
+                  onsubmit="return confirm('删除航线「{{ v.name }}」？此操作不可撤销（已生成的报价历史会保留）。')">
               <button class="btn-danger btn-sm" type="submit">删除</button>
             </form>
           </div>

@@ -4,18 +4,35 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}航次报价估算器{% endblock %}</title>
-<script src="https://cdn.tailwindcss.com"></script>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+{# 反馈 #14.4：Tailwind 改本地优先（离线/慢网也能渲染），CDN 同步兜底 #}
+<script src="/static/tailwind.js"
+        onerror="document.write('<script src=&quot;https://cdn.tailwindcss.com&quot;><\/script>')"></script>
 <script>
   tailwind.config = {
     theme: {
       extend: {
         fontFamily: {
-          sans: ['"Microsoft YaHei"', 'PingFang SC', '-apple-system', 'Segoe UI', 'sans-serif'],
+          // 反馈 #13：西文优先 —— 数字用 Segoe UI/Inter 更清爽，中文回落雅黑
+          sans: ['Inter', '"Segoe UI"', '"Microsoft YaHei"', 'PingFang SC',
+                 '-apple-system', 'system-ui', 'sans-serif'],
         },
       },
     },
   };
 </script>
+<style>
+  /* 财务数字等宽对齐（反馈 #13） */
+  body { font-variant-numeric: tabular-nums; }
+  /* 打印报价单：隐藏导航/右栏/按钮，只留主区 */
+  @media print {
+    #left-nav, #right-panel, header, #modal-overlay { display: none !important; }
+    .flex.h-screen { display: block !important; height: auto !important; overflow: visible !important; }
+    main { overflow: visible !important; padding: 0 !important; }
+    body { background: #fff !important; }
+    .card { box-shadow: none !important; border-color: #ddd !important; }
+  }
+</style>
 <style type="text/tailwindcss">
   @layer components {
     .card { @apply bg-white rounded-lg border border-gray-200 shadow-sm p-4; }
@@ -59,7 +76,7 @@
       </div>
       <button type="button" onclick="toggleNav()"
               class="shrink-0 w-7 h-7 rounded-md hover:bg-gray-100 text-gray-500"
-              title="折叠/展开导航">☰</button>
+              title="折叠/展开导航" aria-label="折叠或展开左侧导航">☰</button>
     </div>
 
     <div class="flex-1 overflow-y-auto p-2 space-y-0.5">
@@ -269,7 +286,7 @@
   <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
     <div class="flex items-center justify-between px-5 py-3 border-b border-gray-200">
       <h3 id="modal-title" class="font-semibold text-gray-900">维护</h3>
-      <button type="button" onclick="closeModal()" class="text-gray-400 hover:text-gray-700 text-xl leading-none">×</button>
+      <button type="button" onclick="closeModal()" class="text-gray-400 hover:text-gray-700 text-xl leading-none" aria-label="关闭弹窗" id="modal-close">×</button>
     </div>
     <div id="modal-body" class="px-5 py-4 overflow-y-auto"></div>
     <div class="px-5 py-3 border-t border-gray-200 flex justify-end gap-2" id="modal-footer"></div>
@@ -344,16 +361,24 @@ function toggleRight() {
 applyLayout();
 
 /* ============ 弹框 ============ */
+let _modalLastFocus = null;
 function openModal(title, bodyHtml, footerHtml) {
+  _modalLastFocus = document.activeElement;
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-body').innerHTML = bodyHtml;
   document.getElementById('modal-footer').innerHTML = footerHtml;
   document.getElementById('modal-overlay').classList.remove('hidden');
   document.getElementById('modal-overlay').classList.add('flex');
+  // 反馈 #12：焦点进弹框 —— 键盘用户不用 Tab 半天；没输入框就聚焦关闭按钮
+  const first = document.querySelector(
+    '#modal-body input, #modal-body textarea, #modal-body select'
+  );
+  (first || document.getElementById('modal-close')).focus();
 }
 function closeModal() {
   document.getElementById('modal-overlay').classList.add('hidden');
   document.getElementById('modal-overlay').classList.remove('flex');
+  if (_modalLastFocus) { _modalLastFocus.focus(); _modalLastFocus = null; }
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
