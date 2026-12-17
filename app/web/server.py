@@ -109,10 +109,80 @@ async def _on_redirect(request, _exc):
     return RedirectResponse("/login", status_code=303)
 
 
+def _sidebar_data() -> dict:
+    """右侧栏数据：行情参考（读缓存，不阻塞页面）+ 主数据速查列表。
+
+    行情只读本地缓存 —— 实时抓取由报价页的「自动取数」或侧栏的「刷新」按钮触发，
+    不在每次页面渲染时发网络请求。
+    """
+    from app.intel.sources import cache_get
+
+    with database.session_scope() as db:
+        ports = list(db.scalars(
+            select(models.Port)
+            .where(models.Port.is_archived.is_(False))
+            .order_by(models.Port.name)
+        ))
+        vessels = list(db.scalars(
+            select(models.Vessel)
+            .where(models.Vessel.is_archived.is_(False))
+            .order_by(models.Vessel.name)
+        ))
+        cargos = list(db.scalars(
+            select(models.CargoType)
+            .where(models.CargoType.is_archived.is_(False))
+            .order_by(models.CargoType.name)
+        ))
+
+    market = []
+    for key, label, unit in (
+        ("brent", "布伦特原油", "$/桶"),
+        ("bdi", "BDI 干散货指数", "点"),
+    ):
+        c = cache_get(key)
+        market.append({
+            "key": key, "label": label, "unit": unit,
+            "value": c["value"] if c else None,
+            "note": (c or {}).get("delta_text") or f"数据日期 {(c or {}).get('date', '—')}",
+            "is_estimate": False,
+        })
+
+    # 各加油港油价：从使费模板与已缓存的 bunker_* 条目汇总
+    bunker_items = []
+    with database.session_scope() as db:
+        tpl = db.scalar(select(models.NaviCostTemplate).limit(1))
+        default_fo = tpl.fo_price if tpl else 850.0
+    c = cache_get("bunker_port_paths") or {}
+    known_slugs = sorted(set(c.get("paths", {}).keys()) | {"singapore", "rotterdam", "houston"})
+    seen_ports: set[str] = set()
+    for slug in known_slugs:
+        if slug in seen_ports:
+            continue
+        seen_ports.add(slug)
+        bc = cache_get(f"bunker_{slug}")
+        if bc:
+            bunker_items.append({
+                "port": slug, "value": bc["value"],
+                "note": bc.get("date", ""), "is_estimate": False,
+            })
+    if not bunker_items:
+        bunker_items.append({
+            "port": "默认（主数据）", "value": default_fo,
+            "note": "未抓取到实测价，显示默认兜底", "is_estimate": True,
+        })
+
+    return {
+        "ports": ports, "vessels": vessels, "cargos": cargos,
+        "market": market, "bunkers": bunker_items,
+    }
+
+
 def _ctx(request: Request, **kw):
     u = _user(request)
     kw["request"] = request
     kw["user"] = u
+    if u is not None and "sidebar" not in kw:
+        kw["sidebar"] = _sidebar_data()
     return kw
 
 
@@ -331,7 +401,7 @@ def voyages_page(request: Request):
         return RedirectResponse("/login", status_code=303)
     with database.session_scope() as db:
         vs = repo.list_voyages(db, owner_id=u.id)
-        vessels = list(db.scalars(select(models.Vessel).order_by(models.Vessel.name)))
+        vessels = list(db.scalars(select(models.Vessel).where(models.Vessel.is_archived.is_(False)).order_by(models.Vessel.name)))
     return templates.TemplateResponse(
         "voyages.html", _ctx(request, voyages=vs, vessels=vessels)
     )
@@ -388,9 +458,9 @@ def voyage_edit(request: Request, vid: int):
         v = db.get(models.Voyage, vid)
         if v is None or v.owner_id != u.id:
             return RedirectResponse("/voyages", status_code=303)
-        ports = list(db.scalars(select(models.Port).order_by(models.Port.name)))
-        cargos = list(db.scalars(select(models.CargoType).order_by(models.CargoType.name)))
-        vessels = list(db.scalars(select(models.Vessel).order_by(models.Vessel.name)))
+        ports = list(db.scalars(select(models.Port).where(models.Port.is_archived.is_(False)).order_by(models.Port.name)))
+        cargos = list(db.scalars(select(models.CargoType).where(models.CargoType.is_archived.is_(False)).order_by(models.CargoType.name)))
+        vessels = list(db.scalars(select(models.Vessel).where(models.Vessel.is_archived.is_(False)).order_by(models.Vessel.name)))
         data = {
             "voyage": v,
             "cargo_lines": [
@@ -453,6 +523,30 @@ def voyage_delete(request: Request, vid: int):
     return RedirectResponse("/voyages", status_code=303)
 
 
+@app.post("/api/market/refresh")
+def api_market_refresh(request: Request):
+    """强制刷新右侧栏的行情缓存。"""
+    u = _user(request)
+    if u is None:
+        return JSONResponse({"ok": False, "msg": "未登录"}, status_code=401)
+
+    from app.intel import bunkers as bk
+
+    results = [bk.fetch_brent(), bk.fetch_bdi()]
+    results.append(bk.fetch_bunker_price("singapore"))
+
+    ok_count = sum(1 for r in results if r.ok)
+    return {"ok": ok_count > 0, "msg": f"已刷新 {ok_count}/{len(results)} 项行情"}
+
+
+def _invalidate_master_caches() -> None:
+    """主数据改动后清掉内存里的港口映射缓存。"""
+    from app.intel import calendar as cal, risk as wk
+
+    cal._cached_country_map = None
+    wk._cached_coords = None
+
+
 # ------------------------------------------------------------ 主数据
 
 
@@ -468,22 +562,64 @@ TAB_MAP = {
 
 
 @app.get("/master", response_class=HTMLResponse)
-def master_page(request: Request, tab: str = "vessels"):
+def master_page(request: Request, tab: str = "vessels", show_archived: str = ""):
     u = _user(request)
     if u is None:
         return RedirectResponse("/login", status_code=303)
-    if tab not in TAB_MAP:
+    # navi（使费与租金）不在 TAB_MAP —— 它没有行模型，但模板要能选中这个 tab
+    if tab not in TAB_MAP and tab != "navi":
         tab = "vessels"
 
     data = {}
     with database.session_scope() as db:
         for t, (model, _fields) in TAB_MAP.items():
-            data[t] = list(db.scalars(select(model).order_by(model.id)))
+            q = select(model).order_by(model.id)
+            if not show_archived:
+                q = q.where(model.is_archived.is_(False))
+            data[t] = list(db.scalars(q))
         tpl = db.scalar(select(models.NaviCostTemplate).limit(1))
 
     return templates.TemplateResponse(
-        "master.html", _ctx(request, tab=tab, data=data, tpl=tpl)
+        "master.html", _ctx(request, tab=tab, data=data, tpl=tpl, show_archived=bool(show_archived))
     )
+
+
+@app.post("/master/{tab}/{row_id}/archive")
+def master_archive(request: Request, tab: str, row_id: int):
+    """软删除（归档）。保留经验值，可随时恢复。"""
+    u = _user(request)
+    if u is None:
+        return RedirectResponse("/login", status_code=303)
+    entry = TAB_MAP.get(tab)
+    if entry is None:
+        return JSONResponse({"error": "未知类型"}, status_code=400)
+    model, _fields = entry
+    with database.session_scope() as db:
+        row = db.get(model, row_id)
+        if row is None:
+            return JSONResponse({"error": "记录不存在"}, status_code=404)
+        row.is_archived = True
+        _invalidate_master_caches()
+    return RedirectResponse(f"/master?tab={tab}", status_code=303)
+
+
+@app.post("/master/{tab}/{row_id}/restore")
+def master_restore(request: Request, tab: str, row_id: int):
+    """从归档恢复。"""
+    u = _user(request)
+    if u is None:
+        return RedirectResponse("/login", status_code=303)
+    entry = TAB_MAP.get(tab)
+    if entry is None:
+        return JSONResponse({"error": "未知类型"}, status_code=400)
+    model, _fields = entry
+    with database.session_scope() as db:
+        row = db.get(model, row_id)
+        if row is None:
+            return JSONResponse({"error": "记录不存在"}, status_code=404)
+        row.is_archived = False
+        _invalidate_master_caches()
+    return RedirectResponse(f"/master?tab={tab}&show_archived=1", status_code=303)
 
 
 @app.post("/master/{tab}/{row_id}/update")
@@ -507,6 +643,7 @@ def master_update(request: Request, tab: str, row_id: int, payload: str = Form(.
         for f in fields:
             if f in vals:
                 setattr(row, f, vals[f])
+        _invalidate_master_caches()
     return RedirectResponse(f"/master?tab={tab}", status_code=303)
 
 

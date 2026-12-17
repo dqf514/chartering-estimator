@@ -285,6 +285,60 @@ def test_feedback():
     check("非图片 data url 被拒绝", fb.save_screenshot("data:text/html,<script>") is None)
 
 
+def test_archive_and_permissions():
+    print("\n[归档与权限隔离]")
+    from app import auth, db as database, models, repo
+    from sqlalchemy import select
+
+    database.init_db()
+
+    # 1) 归档：默认隐藏，恢复后回来
+    with database.session_scope() as db:
+        p = models.Port(name="归档测试港", load_rate=3000)
+        db.add(p)
+        db.flush()
+        pid = p.id
+        check("新建时未归档", not p.is_archived)
+
+        p.is_archived = True
+    with database.session_scope() as db:
+        active = list(db.scalars(
+            select(models.Port).where(models.Port.is_archived.is_(False))
+        ))
+        allp = list(db.scalars(select(models.Port)))
+        check("归档后不在启用列表", all(x.id != pid for x in active))
+        check("归档记录仍可查出（软删除）", any(x.id == pid for x in allp))
+        check("归档不删数据", db.get(models.Port, pid).load_rate == 3000)
+
+    with database.session_scope() as db:
+        db.get(models.Port, pid).is_archived = False
+    with database.session_scope() as db:
+        active = list(db.scalars(
+            select(models.Port).where(models.Port.is_archived.is_(False))
+        ))
+        check("恢复后重新出现", any(x.id == pid for x in active))
+
+    # 2) 权限：B 看不到 A 的航线，但能改共享主数据
+    with database.session_scope() as db:
+        ua = auth.create_user(db, "user_a", "pw1234")
+        ub = auth.create_user(db, "user_b", "pw1234")
+        va = repo.create_voyage(db, name="A 的航线", owner_id=ua.id)
+        vid_a = va.id
+        vb = repo.create_voyage(db, name="B 的航线", owner_id=ub.id)
+        vid_b = vb.id
+
+    with database.session_scope() as db:
+        list_a = [v.name for v in repo.list_voyages(db, owner_id=ua.id)]
+        list_b = [v.name for v in repo.list_voyages(db, owner_id=ub.id)]
+        check("A 只能看到自己的航线", list_a == ["A 的航线"], str(list_a))
+        check("B 只能看到自己的航线", list_b == ["B 的航线"], str(list_b))
+
+        # 主数据无归属：任何账户都可编辑
+        port = db.scalar(select(models.Port).where(models.Port.name == "归档测试港"))
+        port.load_rate = 5555
+        check("普通账户可改共享主数据", db.get(models.Port, port.id).load_rate == 5555)
+
+
 def main() -> int:
     print("=" * 70)
     print("第二轮改造回归测试")
@@ -299,6 +353,7 @@ def main() -> int:
     test_llm_fallback()
     test_parse_filtering()
     test_feedback()
+    test_archive_and_permissions()
 
     print("\n" + "=" * 70)
     print(f"通过 {len(PASS)} 项，失败 {len(FAIL)} 项")

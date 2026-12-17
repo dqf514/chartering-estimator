@@ -70,6 +70,15 @@ SCHEMA_UPDATES: dict[str, dict[str, str]] = {
         "notes": "TEXT DEFAULT ''",
         "updated_at": "TEXT DEFAULT ''",
     },
+    "ports": {
+        "is_archived": "BOOLEAN DEFAULT 0",
+    },
+    "vessels": {
+        "is_archived": "BOOLEAN DEFAULT 0",
+    },
+    "cargo_types": {
+        "is_archived": "BOOLEAN DEFAULT 0",
+    },
 }
 
 

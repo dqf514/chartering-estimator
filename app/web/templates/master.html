@@ -1,14 +1,27 @@
 {% extends "base.html" %}
-{% block title %}主数据{% endblock %}
+{% block title %}主数据维护{% endblock %}
+
+{% block breadcrumb %}
+  <a href="/" class="hover:text-gray-800">工作台</a>
+  <span class="mx-1.5">/</span><span>主数据维护</span>
+{% endblock %}
+
+{% block topbar_actions %}
+  <label class="flex items-center gap-1.5 text-xs text-gray-600">
+    <input type="checkbox" {% if show_archived %}checked{% endif %}
+           onchange="location.href='/master?tab={{ tab }}&show_archived='+(this.checked?1:0)">
+    显示已归档
+  </label>
+{% endblock %}
 
 {% block content %}
-<h1 class="text-xl font-semibold text-gray-900 mb-1">主数据维护</h1>
-<p class="text-sm text-gray-500 mb-5">
-  这里的值是所有航线的默认参数。改一处，所有引用它的航线都会变。
+
+<h1 class="text-lg font-semibold text-gray-900 mb-1">主数据维护</h1>
+<p class="text-xs text-gray-500 mb-4">
+  全账户共享。改一处，所有引用它的航线都会变。归档为软删除，可在「显示已归档」里恢复。
 </p>
 
-<!-- Tabs -->
-<div class="flex gap-1 border-b border-gray-200 mb-5 overflow-x-auto">
+<div class="flex gap-1 border-b border-gray-200 mb-4 overflow-x-auto">
   {% for key, label in [('vessels','船舶'), ('ports','港口'), ('cargos','货种'), ('navi','使费与租金')] %}
   <button type="button" onclick="location.href='/master?tab={{ key }}'"
     class="px-4 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors
@@ -18,165 +31,140 @@
   {% endfor %}
 </div>
 
-{% if tab == 'vessels' %}
-<div class="card overflow-x-auto">
-  <div class="section-title">船舶</div>
-  <table class="w-full">
-    <thead><tr>
-      <th class="th">船名</th><th class="th num">DWT</th><th class="th num">GRT</th>
-      <th class="th num">建造年</th><th class="th num">压载航速</th><th class="th num">满载航速</th>
-      <th class="th num">压载油耗</th><th class="th num">满载油耗</th><th class="th">备注</th>
-    </tr></thead>
-    <tbody>
-    {% for r in data.vessels %}
-    <tr>
-      <td class="td font-medium">{{ r.name }}</td>
-      <td class="td num">{{ "{:,.0f}".format(r.dwt) }}</td>
-      <td class="td num">{{ "{:,.0f}".format(r.grt) }}</td>
-      <td class="td num">{{ r.built_year }}</td>
-      <td class="td num">{{ r.speed_ballast }}</td>
-      <td class="td num">{{ r.speed_laden }}</td>
-      <td class="td num">{{ r.fo_ballast }}</td>
-      <td class="td num">{{ r.fo_laden }}</td>
-      <td class="td text-gray-400 text-xs">{{ r.remark }}</td>
-    </tr>
-    {% else %}
-    <tr><td class="td text-gray-500" colspan="9">暂无船舶</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <p class="text-xs text-gray-400 mt-3">
-    航速与油耗分属不同参数：航速在 Excel 的 K34/K35，油耗在 M34/M35，别混。
-    船舶主数据没有免费公开源，需要手工维护。
-  </p>
-</div>
+{% if tab != 'navi' %}
+{% set cols = {
+  'vessels': [
+    ('name','船名','text'), ('dwt','DWT','number'), ('grt','GRT','number'),
+    ('built_year','建造年','number'), ('speed_ballast','压载航速','number'),
+    ('speed_laden','满载航速','number'), ('fo_ballast','压载油耗','number'),
+    ('fo_laden','满载油耗','number'), ('remark','备注','text')
+  ],
+  'ports': [
+    ('name','港口名','text'), ('country','国家','text'), ('load_rate','装率','number'),
+    ('discharge_rate','卸率','number'), ('default_waiting','默认等泊','number'),
+    ('default_da','默认装卸费','number'), ('default_distance','默认航距','number'),
+    ('remark','备注','text')
+  ],
+  'cargos': [
+    ('name','货种名','text'), ('default_freight','常用运价','number'),
+    ('default_comm','常用佣金','number'), ('wm_factor','计费吨系数','number'),
+    ('remark','备注','text')
+  ]
+}[tab] %}
 
-{% elif tab == 'ports' %}
-<div class="card overflow-x-auto">
-  <div class="section-title">港口</div>
-  <table class="w-full">
-    <thead><tr>
-      <th class="th">港口</th><th class="th">国家</th><th class="th num">装率</th>
-      <th class="th num">卸率</th><th class="th num">默认等泊</th>
-      <th class="th num">默认装卸费</th><th class="th num">默认航距</th><th class="th">备注</th>
-    </tr></thead>
-    <tbody>
-    {% for r in data.ports %}
-    <tr>
-      <td class="td font-medium">{{ r.name }}</td>
-      <td class="td">{{ r.country }}</td>
-      <td class="td num">{{ "{:,.0f}".format(r.load_rate) if r.load_rate else "—" }}</td>
-      <td class="td num">{{ "{:,.0f}".format(r.discharge_rate) if r.discharge_rate else "—" }}</td>
-      <td class="td num">{{ r.default_waiting }}</td>
-      <td class="td num">{{ "{:,.0f}".format(r.default_da) if r.default_da else "—" }}</td>
-      <td class="td num">{{ "{:,.0f}".format(r.default_distance) if r.default_distance else "—" }}</td>
-      <td class="td text-gray-400 text-xs">{{ r.remark }}</td>
-    </tr>
-    {% else %}
-    <tr><td class="td text-gray-500" colspan="8">暂无港口</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <p class="text-xs text-gray-400 mt-3">
-    ⚠ 装卸率没有免费公开数据源（已实测确认），这里的值是经验基准，界面会标「② 内置基准」。
-    等泊时间同样无免费源 —— 港口拥堵数据在本机全部不可达。
-  </p>
-</div>
+<div class="card">
+  <div class="flex items-center justify-between mb-3">
+    <div class="section-title mb-0">{{ dict(vessels='船舶', ports='港口', cargos='货种')[tab] }}</div>
+    <button type="button" class="btn-primary btn-sm"
+            onclick="openMasterModal('{{ tab }}')">+ 新增</button>
+  </div>
 
-{% elif tab == 'cargos' %}
-<div class="card overflow-x-auto">
-  <div class="section-title">货种</div>
+  <div class="overflow-x-auto">
   <table class="w-full">
     <thead><tr>
-      <th class="th">货种</th><th class="th num">常用运价</th><th class="th num">常用佣金</th>
-      <th class="th num">计费吨系数</th><th class="th">备注</th>
+      {% for f, label, _ in cols %}<th class="th">{{ label }}</th>{% endfor %}
+      <th class="th">状态</th><th class="th">操作</th>
     </tr></thead>
     <tbody>
-    {% for r in data.cargos %}
-    <tr>
-      <td class="td font-medium">{{ r.name }}</td>
-      <td class="td num">{{ r.default_freight }}</td>
-      <td class="td num">{{ "%.3f"|format(r.default_comm) }}</td>
-      <td class="td num">{{ r.wm_factor }}</td>
-      <td class="td text-gray-400 text-xs">{{ r.remark }}</td>
+    {% for r in data[tab] %}
+    <tr class="{{ 'bg-gray-50 text-gray-400' if r.is_archived else '' }}">
+      {% for f, label, typ in cols %}
+      <td class="td p-1">
+        <input class="input text-xs py-1" type="{{ typ }}" step="any"
+               data-row="{{ r.id }}" data-f="{{ f }}"
+               value="{{ r[f] if r[f] is not none else '' }}"
+               {% if r.is_archived %}disabled{% endif %}>
+      </td>
+      {% endfor %}
+      <td class="td text-xs">
+        {% if r.is_archived %}<span class="chip-gray">已归档</span>
+        {% else %}<span class="chip-ok">启用</span>{% endif %}
+      </td>
+      <td class="td whitespace-nowrap">
+        {% if not r.is_archived %}
+        <button class="btn-primary btn-sm" type="button"
+                onclick="saveInline('{{ tab }}',{{ r.id }},this)">保存</button>
+        <button class="btn-danger btn-sm" type="button"
+                onclick="confirmArchive('{{ tab }}',{{ r.id }})">归档</button>
+        {% else %}
+        <form method="post" action="/master/{{ tab }}/{{ r.id }}/restore" class="inline">
+          <button class="btn-ghost btn-sm" type="submit">恢复</button>
+        </form>
+        {% endif %}
+      </td>
     </tr>
     {% else %}
-    <tr><td class="td text-gray-500" colspan="5">暂无货种</td></tr>
+    <tr><td class="td text-gray-500" colspan="{{ cols|length + 2 }}">暂无数据</td></tr>
     {% endfor %}
     </tbody>
   </table>
+  </div>
+
   <p class="text-xs text-gray-400 mt-3">
+    {% if tab == 'ports' %}
+    ⚠ 装卸率与等泊时间没有免费公开数据源，这里的值是经验基准，界面会标「② 内置基准」。
+    {% elif tab == 'vessels' %}
+    航速与油耗分属不同参数：航速对应原表的 K34/K35，油耗对应 M34/M35，别混。
+    {% else %}
     录货源时选货种会自动带出常用运价与佣金（粘贴识别时也会用它补全缺失字段）。
+    {% endif %}
   </p>
 </div>
 
-{% elif tab == 'navi' %}
+{% else %}
 {% if tpl %}
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
   <div class="card">
     <div class="section-title">航次使费</div>
-    <form method="post" action="/master/navi/update">
-      <input type="hidden" name="payload" id="navi-payload">
+    <div class="grid grid-cols-2 gap-3">
+      {% for field, label in [
+        ('on_off_svy','开关舱检验'),('supercargo','大副费'),('pi_daily','P&I (美元/天)'),
+        ('ilohc','ILOHC'),('cve_daily','CVE (美元/天)'),
+        ('weather_routing','气象导航'),('war_risk_prem','战争险附加'),
+        ('crew_bonus','船员奖金'),('misc_per_rt','MISC (每计费吨)'),
+        ('dunnage','隔垫料'),('cargo_claim_per_rt','货赔 (每计费吨)')
+      ] %}
+      <div>
+        <label class="label">{{ label }}</label>
+        <input class="input" type="number" step="any" data-navi="{{ field }}" value="{{ tpl[field] }}">
+      </div>
+      {% endfor %}
+    </div>
+    <button class="btn-primary mt-4" type="button" onclick="saveNavi({{ tpl.id }})">保存使费</button>
+  </div>
+
+  <div class="space-y-4">
+    <div class="card">
+      <div class="section-title">租船条款</div>
       <div class="grid grid-cols-2 gap-3">
         {% for field, label in [
-          ('on_off_svy','开关舱检验'),('supercargo','大副费'),('pi_daily','P&I (美元/天)'),
-          ('ilohc','ILOHC'),('cve_daily','CVE (美元/天)'),
-          ('weather_routing','气象导航'),('war_risk_prem','战争险附加'),
-          ('crew_bonus','船员奖金'),('misc_per_rt','MISC (每计费吨)'),
-          ('dunnage','隔垫料'),('cargo_claim_per_rt','货赔 (每计费吨)')
+          ('hire_rate_1','首段租金'),('hire_days_1','首段天数'),
+          ('hire_rate_2','续段租金'),('hire_commission','佣金率'),
+          ('hire_deduction_2','续段扣减')
         ] %}
         <div>
           <label class="label">{{ label }}</label>
-          <input class="input" type="number" step="any" data-navi="{{ field }}"
-                 value="{{ tpl[field] }}">
+          <input class="input" type="number" step="any" data-navi="{{ field }}" value="{{ tpl[field] }}">
         </div>
         {% endfor %}
       </div>
-      <button class="btn-primary mt-4" type="button" onclick="saveNavi({{ tpl.id }})">保存使费</button>
-    </form>
-  </div>
-
-  <div class="space-y-5">
-    <div class="card">
-      <div class="section-title">租船条款</div>
-      <form method="post" action="/master/navi/update">
-        <input type="hidden" name="payload" id="navi-payload-2">
-        <div class="grid grid-cols-2 gap-3">
-          {% for field, label in [
-            ('hire_rate_1','首段租金'),('hire_days_1','首段天数'),
-            ('hire_rate_2','续段租金'),('hire_commission','佣金率'),
-            ('hire_deduction_2','续段扣减')
-          ] %}
-          <div>
-            <label class="label">{{ label }}</label>
-            <input class="input" type="number" step="any" data-navi="{{ field }}"
-                   value="{{ tpl[field] }}">
-          </div>
-          {% endfor %}
-        </div>
-        <button class="btn-primary mt-4" type="button" onclick="saveNavi({{ tpl.id }})">保存租船</button>
-      </form>
+      <button class="btn-primary mt-4" type="button" onclick="saveNavi({{ tpl.id }})">保存租船</button>
     </div>
 
     <div class="card">
       <div class="section-title">默认油价</div>
-      <form method="post" action="/master/navi/update">
-        <input type="hidden" name="payload" id="navi-payload-3">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="label">FO (美元/吨)</label>
-            <input class="input" type="number" step="any" data-navi="fo_price" value="{{ tpl.fo_price }}">
-          </div>
-          <div>
-            <label class="label">DO (美元/吨)</label>
-            <input class="input" type="number" step="any" data-navi="do_price" value="{{ tpl.do_price }}">
-          </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="label">FO (美元/吨)</label>
+          <input class="input" type="number" step="any" data-navi="fo_price" value="{{ tpl.fo_price }}">
         </div>
-        <p class="text-xs text-gray-400 mt-2">
-          实际报价时若抓到实测油价会优先用实测值，这里只是兜底默认。
-        </p>
-        <button class="btn-primary mt-3" type="button" onclick="saveNavi({{ tpl.id }})">保存油价</button>
-      </form>
+        <div>
+          <label class="label">DO (美元/吨)</label>
+          <input class="input" type="number" step="any" data-navi="do_price" value="{{ tpl.do_price }}">
+        </div>
+      </div>
+      <p class="text-xs text-gray-400 mt-2">抓到实测油价时优先用实测值，这里只是兜底默认。</p>
+      <button class="btn-primary mt-3" type="button" onclick="saveNavi({{ tpl.id }})">保存油价</button>
     </div>
   </div>
 </div>
@@ -184,29 +172,46 @@
 <div class="card"><p class="text-sm text-gray-500">尚无使费模板。</p></div>
 {% endif %}
 {% endif %}
+
 {% endblock %}
 
 {% block scripts %}
 <script>
+function saveInline(tab, id, btn) {
+  const vals = {};
+  document.querySelectorAll(`input[data-row="${id}"]`).forEach(el => {
+    const v = el.value.trim();
+    vals[el.dataset.f] = el.type === 'number' ? (v === '' ? null : +v) : v;
+  });
+  const orig = btn.textContent;
+  btn.textContent = '保存中…'; btn.disabled = true;
+
+  const form = document.createElement('form');
+  form.method = 'post';
+  form.action = `/master/${tab}/${id}/update`;
+  const inp = document.createElement('input');
+  inp.type = 'hidden'; inp.name = 'payload';
+  inp.value = JSON.stringify(vals);
+  form.appendChild(inp);
+  document.body.appendChild(form);
+  form.submit();
+}
+
 function saveNavi(id) {
   const vals = {id: id};
   document.querySelectorAll('[data-navi]').forEach(el => {
     const v = el.value;
     vals[el.dataset.navi] = (v === '' ? null : +v);
   });
-  // 三个表单共用一个 payload 字段名
-  const form = document.getElementById('navi-payload').closest('form')
-            || document.forms[0];
-  document.querySelectorAll('form input[name="payload"]').forEach(inp => inp.value = '');
-  // 找到点击按钮所在的表单
-  const btns = document.querySelectorAll('button[onclick^="saveNavi"]');
-  for (const b of btns) {
-    if (b.getAttribute('onclick') === `saveNavi(${id})` && b.closest('form')) {
-      const f = b.closest('form');
-      const p = f.querySelector('input[name="payload"]');
-      if (p) { p.value = JSON.stringify(vals); f.submit(); return; }
-    }
-  }
+  const form = document.createElement('form');
+  form.method = 'post';
+  form.action = '/master/navi/update';
+  const inp = document.createElement('input');
+  inp.type = 'hidden'; inp.name = 'payload';
+  inp.value = JSON.stringify(vals);
+  form.appendChild(inp);
+  document.body.appendChild(form);
+  form.submit();
 }
 </script>
 {% endblock %}

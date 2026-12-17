@@ -89,6 +89,9 @@ class Vessel(Base):
 
     remark: Mapped[str] = mapped_column(Text, default="")
 
+    # 软删除：归档而非硬删，保留用户维护的经验值，下拉候选里自动隐藏
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
+
 
 class Port(Base):
     """港口主数据：装卸率、等泊、港口装卸费、所在国家。
@@ -114,6 +117,8 @@ class Port(Base):
 
     remark: Mapped[str] = mapped_column(Text, default="")
 
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
+
 
 class CargoType(Base):
     """货种 → 常用运价与佣金，录入时可自动带出。"""
@@ -128,6 +133,8 @@ class CargoType(Base):
     # 计费吨换算：W/M 取大者，或固定系数
     wm_factor: Mapped[float] = mapped_column(Float, default=1.0)
     remark: Mapped[str] = mapped_column(Text, default="")
+
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class NaviCostTemplate(Base):

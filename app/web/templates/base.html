@@ -18,61 +18,431 @@
 </script>
 <style type="text/tailwindcss">
   @layer components {
-    .card { @apply bg-white rounded-lg border border-gray-200 shadow-sm p-5; }
-    .btn { @apply px-4 py-2 rounded-md text-sm font-medium transition-colors; }
+    .card { @apply bg-white rounded-lg border border-gray-200 shadow-sm p-4; }
+    .btn { @apply px-3 py-1.5 rounded-md text-sm font-medium transition-colors; }
     .btn-primary { @apply btn bg-blue-600 text-white hover:bg-blue-700; }
     .btn-ghost { @apply btn bg-white border border-gray-300 text-gray-700 hover:bg-gray-50; }
     .btn-danger { @apply btn bg-white border border-red-300 text-red-600 hover:bg-red-50; }
-    .btn-sm { @apply px-2.5 py-1 text-xs; }
-    .input { @apply w-full px-3 py-2 border border-gray-300 rounded-md text-sm
+    .btn-sm { @apply px-2 py-0.5 text-xs; }
+    .input { @apply w-full px-2.5 py-1.5 border border-gray-300 rounded-md text-sm
               focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500; }
     .label { @apply block text-xs font-medium text-gray-600 mb-1; }
-    .nav-link { @apply px-3 py-2 rounded-md text-sm font-medium text-gray-600
-                        hover:bg-gray-100 hover:text-gray-900; }
-    .nav-active { @apply bg-blue-50 text-blue-700; }
-    .chip { @apply inline-flex items-center px-2 py-0.5 rounded text-xs font-medium; }
+    .nav-link { @apply flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium
+                text-gray-600 hover:bg-gray-100 hover:text-gray-900 whitespace-nowrap; }
+    .nav-active { @apply bg-blue-50 text-blue-700 hover:bg-blue-50 hover:text-blue-700; }
+    .chip { @apply inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium; }
     .chip-ok { @apply chip bg-green-100 text-green-800; }
     .chip-warn { @apply chip bg-amber-100 text-amber-800; }
     .chip-bad { @apply chip bg-red-100 text-red-800; }
     .chip-ai { @apply chip bg-purple-100 text-purple-800; }
-    .chip-gray { @apply chip bg-gray-100 text-gray-700; }
-    .th { @apply px-3 py-2 text-left text-xs font-medium text-gray-500
+    .chip-gray { @apply chip bg-gray-100 text-gray-600; }
+    .th { @apply px-2.5 py-1.5 text-left text-xs font-medium text-gray-500
                border-b border-gray-200 bg-gray-50; }
-    .td { @apply px-3 py-2 text-sm border-b border-gray-100; }
+    .td { @apply px-2.5 py-1.5 text-sm border-b border-gray-100; }
     .num { @apply text-right tabular-nums; }
-    .section-title { @apply text-sm font-semibold text-gray-700 mb-3; }
+    .section-title { @apply text-sm font-semibold text-gray-700 mb-2.5; }
   }
 </style>
 </head>
-<body class="bg-gray-50 text-gray-800 min-h-screen">
+<body class="bg-gray-50 text-gray-800">
 
 {% if user %}
-<nav class="bg-white border-b border-gray-200">
-  <div class="px-6 py-3 flex items-center gap-2 flex-wrap">
-    <a href="/" class="font-semibold text-gray-900 mr-4">航次报价估算器</a>
+<div class="flex h-screen overflow-hidden">
 
-    <a href="/" class="nav-link {% if request.url.path == '/' %}nav-active{% endif %}">报价</a>
-    <a href="/voyages" class="nav-link {% if request.url.path.startswith('/voyages') %}nav-active{% endif %}">航线</a>
-    <a href="/master" class="nav-link {% if request.url.path.startswith('/master') %}nav-active{% endif %}">主数据</a>
-    <a href="/feedback" class="nav-link {% if request.url.path.startswith('/feedback') %}nav-active{% endif %}">反馈</a>
-    <a href="/settings" class="nav-link {% if request.url.path.startswith('/settings') %}nav-active{% endif %}">设置</a>
-
-    <div class="ml-auto flex items-center gap-3">
-      {% if ai_off is defined and ai_off %}
-      <span class="chip-warn" title="未配置 LLM，AI 功能已降级为内置规则">AI 未配置</span>
-      {% endif %}
-      <span class="text-sm text-gray-600">{{ user.display_name or user.username }}</span>
-      <form method="post" action="/logout" class="inline">
-        <button class="btn-ghost btn-sm" type="submit">退出</button>
-      </form>
+  <!-- ================= 左侧导航（可折叠） ================= -->
+  <aside id="left-nav"
+         class="shrink-0 bg-white border-r border-gray-200 flex flex-col transition-all duration-150"
+         style="width:220px">
+    <div class="h-14 flex items-center justify-between px-3 border-b border-gray-200 shrink-0">
+      <div class="nav-label flex items-center gap-2 min-w-0">
+        <span class="font-semibold text-gray-900 truncate">航次报价估算器</span>
+      </div>
+      <button type="button" onclick="toggleNav()"
+              class="shrink-0 w-7 h-7 rounded-md hover:bg-gray-100 text-gray-500"
+              title="折叠/展开导航">☰</button>
     </div>
+
+    <div class="flex-1 overflow-y-auto p-2 space-y-0.5">
+      <a href="/" class="nav-link {% if request.url.path == '/' %}nav-active{% endif %}" title="工作台">
+        <span class="w-5 text-center">◉</span><span class="nav-label">工作台</span>
+      </a>
+      <a href="/voyages" class="nav-link {% if request.url.path.startswith('/voyages') %}nav-active{% endif %}" title="航线">
+        <span class="w-5 text-center">⇄</span><span class="nav-label">航线管理</span>
+      </a>
+      <a href="/master" class="nav-link {% if request.url.path.startswith('/master') %}nav-active{% endif %}" title="主数据">
+        <span class="w-5 text-center">▤</span><span class="nav-label">主数据</span>
+      </a>
+      <a href="/feedback" class="nav-link {% if request.url.path.startswith('/feedback') %}nav-active{% endif %}" title="反馈队列">
+        <span class="w-5 text-center">✉</span><span class="nav-label">反馈队列</span>
+      </a>
+      <a href="/settings" class="nav-link {% if request.url.path.startswith('/settings') %}nav-active{% endif %}" title="设置">
+        <span class="w-5 text-center">⚙</span><span class="nav-label">设置</span>
+      </a>
+    </div>
+
+    <div class="border-t border-gray-200 p-2 shrink-0">
+      {% if sidebar %}
+      <div class="nav-label px-2 py-1.5 text-xs text-gray-400">
+        共享主数据 · 各人计算独立
+      </div>
+      {% endif %}
+      <div class="flex items-center justify-between px-2 py-1.5 gap-2">
+        <span class="nav-label text-sm text-gray-700 truncate">{{ user.display_name or user.username }}</span>
+        <form method="post" action="/logout" class="shrink-0">
+          <button class="btn-ghost btn-sm" type="submit">退出</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ================= 中间主区域 ================= -->
+  <div class="flex-1 flex flex-col min-w-0">
+    <header class="h-12 bg-white border-b border-gray-200 flex items-center justify-between px-4 shrink-0">
+      <div class="text-xs text-gray-500">{% block breadcrumb %}{% endblock %}</div>
+      <div class="flex items-center gap-2">
+        {% if ai_off is defined and ai_off %}
+        <span class="chip-warn">AI 未配置</span>
+        {% endif %}
+        {% block topbar_actions %}{% endblock %}
+        <button type="button" onclick="toggleRight()"
+                class="btn-ghost btn-sm" id="right-toggle" title="展开/收起右侧信息栏">
+          ▶ 主数据与行情
+        </button>
+      </div>
+    </header>
+
+    <main class="flex-1 overflow-y-auto p-4">
+      {% block content %}{% endblock %}
+    </main>
   </div>
-</nav>
+
+  <!-- ================= 右侧信息栏（默认收起） ================= -->
+  <aside id="right-panel"
+         class="shrink-0 bg-white border-l border-gray-200 overflow-y-auto transition-all duration-150"
+         style="width:0;overflow:hidden">
+
+    {% if sidebar %}
+    <div class="w-80 p-3 space-y-4" style="min-width:320px">
+
+      <!-- 顶部：刷新行情 -->
+      <div class="flex items-center justify-between">
+        <h2 class="font-semibold text-gray-900 text-sm">行情参考</h2>
+        <div class="flex gap-1">
+          <button type="button" onclick="refreshMarket(this)"
+                  class="btn-ghost btn-sm">刷新行情</button>
+          <button type="button" onclick="toggleRight()" class="btn-ghost btn-sm">✕</button>
+        </div>
+      </div>
+
+      <!-- 行情卡片 -->
+      <div class="grid grid-cols-2 gap-2">
+        {% for m in sidebar.market %}
+        <div class="border border-gray-200 rounded-md p-2.5">
+          <div class="text-xs text-gray-500">{{ m.label }}</div>
+          {% if m.value is not none %}
+          <div class="text-lg font-semibold tabular-nums mt-0.5">{{ m.value }}
+            <span class="text-xs font-normal text-gray-400">{{ m.unit }}</span></div>
+          {% else %}
+          <div class="text-sm text-gray-400 mt-0.5">未缓存</div>
+          {% endif %}
+          <div class="text-xs text-gray-400 mt-0.5">{{ m.note[:24] }}</div>
+        </div>
+        {% endfor %}
+      </div>
+
+      <!-- 油价 -->
+      <div class="border border-gray-200 rounded-md p-2.5">
+        <div class="text-xs text-gray-500 mb-1.5">加油港 VLSFO</div>
+        {% for b in sidebar.bunkers %}
+        <div class="flex items-center justify-between py-1 text-sm border-b border-gray-50 last:border-0">
+          <span class="text-gray-700">{{ b.port }}</span>
+          <div class="flex items-center gap-1.5">
+            <span class="font-semibold tabular-nums">{{ b.value }}</span>
+            {% if b.is_estimate %}<span class="chip-warn">参考价</span>
+            {% else %}<span class="chip-ok">实测</span>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+
+      {% block sidebar_extra %}{% endblock %}
+
+      <div class="pt-1 border-t border-gray-200">
+        <div class="text-xs text-gray-400 mb-2">
+          主数据全账户共享。点击 ✎ 弹窗维护，改动对所有人生效。
+        </div>
+      </div>
+
+      <!-- 港口 -->
+      {% set pcount = sidebar.ports|length %}
+      <details open class="border border-gray-200 rounded-md">
+        <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between">
+          <span>港口 <span class="text-gray-400 font-normal">({{ pcount }})</span></span>
+          <button type="button" class="btn-ghost btn-sm"
+                  onclick="event.preventDefault();event.stopPropagation();openMasterModal('ports')"
+                  title="新增港口">+</button>
+        </summary>
+        <div class="px-1 pb-1 max-h-64 overflow-y-auto">
+          {% for p in sidebar.ports %}
+          <div class="flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-50 group">
+            <div class="min-w-0">
+              <div class="text-sm truncate">{{ p.name }}
+                {% if p.country %}<span class="text-xs text-gray-400">{{ p.country }}</span>{% endif %}
+              </div>
+              <div class="text-xs text-gray-400">
+                装/卸 {{ "{:,.0f}".format(p.load_rate) if p.load_rate else '—' }}
+              </div>
+            </div>
+            <button type="button" class="btn-ghost btn-sm opacity-0 group-hover:opacity-100"
+                    onclick="openMasterModal('ports', {{ p.id }})">✎</button>
+          </div>
+          {% else %}
+          <p class="px-2 py-2 text-xs text-gray-400">暂无港口</p>
+          {% endfor %}
+        </div>
+      </details>
+
+      <!-- 船舶 -->
+      <details class="border border-gray-200 rounded-md">
+        <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between">
+          <span>船舶 <span class="text-gray-400 font-normal">({{ sidebar.vessels|length }})</span></span>
+          <button type="button" class="btn-ghost btn-sm"
+                  onclick="event.preventDefault();event.stopPropagation();openMasterModal('vessels')"
+                  title="新增船舶">+</button>
+        </summary>
+        <div class="px-1 pb-1 max-h-48 overflow-y-auto">
+          {% for vs in sidebar.vessels %}
+          <div class="flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-50 group">
+            <div class="min-w-0">
+              <div class="text-sm truncate">{{ vs.name }}</div>
+              <div class="text-xs text-gray-400">{{ "{:,.0f}".format(vs.dwt) }} DWT · {{ vs.built_year }} 年</div>
+            </div>
+            <button type="button" class="btn-ghost btn-sm opacity-0 group-hover:opacity-100"
+                    onclick="openMasterModal('vessels', {{ vs.id }})">✎</button>
+          </div>
+          {% else %}
+          <p class="px-2 py-2 text-xs text-gray-400">暂无船舶</p>
+          {% endfor %}
+        </div>
+      </details>
+
+      <!-- 货种 -->
+      <details class="border border-gray-200 rounded-md">
+        <summary class="px-3 py-2 text-sm font-medium text-gray-700 cursor-pointer flex justify-between">
+          <span>货种 <span class="text-gray-400 font-normal">({{ sidebar.cargos|length }})</span></span>
+          <button type="button" class="btn-ghost btn-sm"
+                  onclick="event.preventDefault();event.stopPropagation();openMasterModal('cargos')"
+                  title="新增货种">+</button>
+        </summary>
+        <div class="px-1 pb-1 max-h-48 overflow-y-auto">
+          {% for ct in sidebar.cargos %}
+          <div class="flex items-center justify-between px-2 py-1.5 rounded hover:bg-gray-50 group">
+            <div class="min-w-0">
+              <div class="text-sm truncate">{{ ct.name }}</div>
+              <div class="text-xs text-gray-400">运价 {{ ct.default_freight }} · 佣金 {{ "%.3f"|format(ct.default_comm) }}</div>
+            </div>
+            <button type="button" class="btn-ghost btn-sm opacity-0 group-hover:opacity-100"
+                    onclick="openMasterModal('cargos', {{ ct.id }})">✎</button>
+          </div>
+          {% else %}
+          <p class="px-2 py-2 text-xs text-gray-400">暂无货种</p>
+          {% endfor %}
+        </div>
+      </details>
+
+      <div class="text-center pb-2">
+        <a href="/master" class="text-xs text-blue-600 hover:underline">打开完整主数据维护 →</a>
+      </div>
+    </div>
+    {% endif %}
+  </aside>
+
+</div>
+
+<!-- ================= 通用弹框 ================= -->
+<div id="modal-overlay"
+     class="fixed inset-0 bg-black/30 z-50 hidden items-center justify-center p-6"
+     onclick="if(event.target===this)closeModal()">
+  <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
+    <div class="flex items-center justify-between px-5 py-3 border-b border-gray-200">
+      <h3 id="modal-title" class="font-semibold text-gray-900">维护</h3>
+      <button type="button" onclick="closeModal()" class="text-gray-400 hover:text-gray-700 text-xl leading-none">×</button>
+    </div>
+    <div id="modal-body" class="px-5 py-4 overflow-y-auto"></div>
+    <div class="px-5 py-3 border-t border-gray-200 flex justify-end gap-2" id="modal-footer"></div>
+  </div>
+</div>
+
+{% else %}
+<!-- 未登录时（登录/注册页）不套工作台外壳，直接渲染页面内容 -->
+{{ self.content() }}
 {% endif %}
 
-<main class="p-6">
-  {% block content %}{% endblock %}
-</main>
+<!-- 基础布局与弹框脚本先加载，页面脚本随后可用 openModal/esc 等 -->
+<script>
+/* ============ 布局持久化 ============ */
+function applyLayout() {
+  const collapsed = localStorage.getItem('ce_nav_collapsed') === '1';
+  const rightOpen = localStorage.getItem('ce_right_open') === '1';
+  const nav = document.getElementById('left-nav');
+  if (nav) {
+    nav.style.width = collapsed ? '60px' : '220px';
+    nav.querySelectorAll('.nav-label').forEach(el => {
+      el.style.display = collapsed ? 'none' : '';
+    });
+  }
+  const rp = document.getElementById('right-panel');
+  if (rp) {
+    rp.style.width = rightOpen ? '320px' : '0';
+    rp.style.overflow = rightOpen ? 'auto' : 'hidden';
+  }
+}
+function toggleNav() {
+  const c = localStorage.getItem('ce_nav_collapsed') === '1';
+  localStorage.setItem('ce_nav_collapsed', c ? '0' : '1');
+  applyLayout();
+}
+function toggleRight() {
+  const o = localStorage.getItem('ce_right_open') === '1';
+  localStorage.setItem('ce_right_open', o ? '0' : '1');
+  applyLayout();
+}
+applyLayout();
+
+/* ============ 弹框 ============ */
+function openModal(title, bodyHtml, footerHtml) {
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-body').innerHTML = bodyHtml;
+  document.getElementById('modal-footer').innerHTML = footerHtml;
+  document.getElementById('modal-overlay').classList.remove('hidden');
+  document.getElementById('modal-overlay').classList.add('flex');
+}
+function closeModal() {
+  document.getElementById('modal-overlay').classList.add('hidden');
+  document.getElementById('modal-overlay').classList.remove('flex');
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+/* ============ 主数据弹窗维护 ============ */
+const MASTER_SCHEMA = {
+  ports: [
+    ['name','港口名','text'], ['country','国家代码','text'],
+    ['load_rate','装率(吨/天)','number'], ['discharge_rate','卸率(吨/天)','number'],
+    ['default_waiting','默认等泊(天)','number'], ['default_da','默认装卸费($)','number'],
+    ['default_distance','默认航距(nm)','number'], ['latitude','纬度','number'],
+    ['longitude','经度','number'], ['remark','备注','text']
+  ],
+  vessels: [
+    ['name','船名','text'], ['dwt','DWT','number'], ['grt','GRT','number'],
+    ['built_year','建造年','number'], ['loa','LOA','number'],
+    ['speed_ballast','压载航速(节)','number'], ['speed_laden','满载航速(节)','number'],
+    ['fo_ballast','压载油耗(t/天)','number'], ['fo_laden','满载油耗(t/天)','number'],
+    ['remark','备注','text']
+  ],
+  cargos: [
+    ['name','货种名','text'], ['default_freight','常用运价','number'],
+    ['default_comm','常用佣金','number'], ['wm_factor','计费吨系数','number'],
+    ['remark','备注','text']
+  ]
+};
+const MASTER_TITLE = {ports:'港口', vessels:'船舶', cargos:'货种'};
+
+const SIDEBAR_DATA = {
+  ports: [{% for p in (sidebar.ports if sidebar else []) %}
+    {id:{{ p.id }},name:{{ p.name|tojson }},country:{{ p.country|tojson }},
+     load_rate:{{ p.load_rate }},discharge_rate:{{ p.discharge_rate }},
+     default_waiting:{{ p.default_waiting }},default_da:{{ p.default_da }},
+     default_distance:{{ p.default_distance }},latitude:{{ p.latitude or 'null' }},
+     longitude:{{ p.longitude or 'null' }},remark:{{ p.remark|tojson }}}{% if not loop.last %},{% endif %}
+  {% endfor %}],
+  vessels: [{% for v in (sidebar.vessels if sidebar else []) %}
+    {id:{{ v.id }},name:{{ v.name|tojson }},dwt:{{ v.dwt }},grt:{{ v.grt }},
+     built_year:{{ v.built_year }},loa:{{ v.loa }},
+     speed_ballast:{{ v.speed_ballast }},speed_laden:{{ v.speed_laden }},
+     fo_ballast:{{ v.fo_ballast }},fo_laden:{{ v.fo_laden }},remark:{{ v.remark|tojson }}}{% if not loop.last %},{% endif %}
+  {% endfor %}],
+  cargos: [{% for c in (sidebar.cargos if sidebar else []) %}
+    {id:{{ c.id }},name:{{ c.name|tojson }},default_freight:{{ c.default_freight }},
+     default_comm:{{ c.default_comm }},wm_factor:{{ c.wm_factor }},remark:{{ c.remark|tojson }}}{% if not loop.last %},{% endif %}
+  {% endfor %}]
+};
+
+function openMasterModal(tab, id) {
+  const fields = MASTER_SCHEMA[tab];
+  const row = id ? (SIDEBAR_DATA[tab] || []).find(r => r.id === id) : null;
+
+  const grid = '<div class="grid grid-cols-2 gap-3">'
+    + fields.map(([k, label, type]) => {
+        const v = row ? (row[k] ?? '') : '';
+        return `<div class="${k === 'name' ? 'col-span-2' : ''}">
+          <label class="label">${label}</label>
+          <input class="input" id="mf-${k}" type="${type}" step="any" value="${esc(v)}">
+        </div>`;
+      }).join('') + '</div>';
+
+  const footer = row
+    ? `<button class="btn-danger mr-auto" type="button" onclick="confirmArchive('${tab}',${id})">归档</button>
+       <button class="btn-ghost" type="button" onclick="closeModal()">取消</button>
+       <button class="btn-primary" type="button" onclick="saveMaster('${tab}',${id})">保存</button>`
+    : `<button class="btn-ghost" type="button" onclick="closeModal()">取消</button>
+       <button class="btn-primary" type="button" onclick="saveMaster('${tab}',null)">新增</button>`;
+
+  openModal((row ? '编辑' : '新增') + ' · ' + MASTER_TITLE[tab], grid, footer);
+}
+
+function confirmArchive(tab, id) {
+  const label = MASTER_TITLE[tab];
+  const body = `<div class="text-sm text-gray-700">
+      归档这条${label}？<br>
+      <span class="text-xs text-gray-500 block mt-2">
+        采用软删除：不会弄坏已有航线（航线按名字引用港口），
+        数据会保留在主数据页的「显示已归档」里，可随时恢复；
+        归档后不再出现在下拉候选中。
+      </span>
+    </div>`;
+  openModal('确认归档', body,
+    `<button class="btn-ghost" type="button" onclick="openMasterModal('${tab}',${id})">返回</button>
+     <form method="post" action="/master/${tab}/${id}/archive" class="inline">
+       <button class="btn-primary" type="submit">确认归档</button>
+     </form>`);
+}
+
+function saveMaster(tab, id) {
+  const vals = {};
+  for (const [k, , type] of MASTER_SCHEMA[tab]) {
+    const raw = document.getElementById('mf-' + k).value.trim();
+    vals[k] = type === 'number' ? (raw === '' ? null : +raw) : raw;
+  }
+  if (!vals.name) { alert('名称不能为空'); return; }
+
+  const form = document.createElement('form');
+  form.method = 'post';
+  form.action = id ? `/master/${tab}/${id}/update` : `/master/${tab}/create`;
+  const input = document.createElement('input');
+  input.type = 'hidden'; input.name = 'payload';
+  input.value = JSON.stringify(vals);
+  form.appendChild(input);
+  document.body.appendChild(form);
+  form.submit();
+}
+
+async function refreshMarket(btn) {
+  const orig = btn.textContent;
+  btn.textContent = '刷新中…'; btn.disabled = true;
+  try {
+    const r = await fetch('/api/market/refresh', {method: 'POST'});
+    const j = await r.json();
+    if (j.ok) { localStorage.setItem('ce_right_open', '1'); location.reload(); }
+    else alert(j.msg || '刷新失败');
+  } catch (e) { alert('请求失败: ' + e); }
+  btn.textContent = orig; btn.disabled = false;
+}
+</script>
 
 {% block scripts %}{% endblock %}
 </body>

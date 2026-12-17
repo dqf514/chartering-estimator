@@ -139,7 +139,7 @@ def gh_available() -> tuple[bool, str]:
     try:
         r = subprocess.run(
             ["gh", "auth", "status"],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
         )
     except (subprocess.TimeoutExpired, OSError) as e:
         return False, f"gh 调用失败: {e}"
@@ -180,7 +180,7 @@ def push_to_github(feedback_id: int) -> tuple[bool, str]:
                 "--title", title[:200],
                 "--body", body,
             ],
-            capture_output=True, text=True, timeout=40,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=40,
         )
     except (subprocess.TimeoutExpired, OSError) as e:
         return False, f"gh 调用失败: {e}"
