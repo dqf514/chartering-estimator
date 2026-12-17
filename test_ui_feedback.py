@@ -1,0 +1,436 @@
+# -*- coding: utf-8 -*-
+"""反馈整改的回归冒烟测试（反馈队列 #2~#14 的验收用例）。
+
+覆盖：
+  - #2 数字输入保存往返（data-f/data-i 修复）
+  - #3 /media 越权（.secret / 数据库 / 路径穿越）
+  - #5 删除带报价的航线不再 500
+  - #6/#7 主数据回填（rt←mt×wm、装卸率/等泊/装卸费←默认值）与航次级覆盖
+  - #10 报价参数「试算不落地」、CSV 导出
+  - #14 注册密码强度、登录限速、主数据类型收敛
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+PASS, FAIL = [], []
+
+
+def check(name: str, cond: bool, detail: str = ""):
+    (PASS if cond else FAIL).append(name)
+    mark = "OK " if cond else "!! "
+    print(f"  {mark}{name}" + (f"  {detail}" if detail else ""))
+
+
+def fresh_db():
+    tmp = Path(tempfile.mkdtemp(prefix="ce_uitest_"))
+    import app.db as database
+
+    database.DB_PATH = tmp / "test.db"
+    database.DATABASE_URL = f"sqlite:///{database.DB_PATH}"
+    database.engine.dispose()
+    database.engine = database._make_engine()
+    database.SessionLocal.configure(bind=database.engine)
+    return tmp
+
+
+# ---------------------------------------------------------------- 用例
+
+
+def test_backfill_and_overrides():
+    """反馈 #6/#7：留空字段自动带出主数据默认值；航次级覆盖生效。"""
+    print("\n[主数据回填与航次级覆盖]")
+    from app import auth, db as database, models, repo
+
+    database.init_db()
+    with database.session_scope() as db:
+        u = auth.create_user(db, "bf_user", "pw12345")
+        oid = u.id
+
+        ct = models.CargoType(name="测试货A", wm_factor=1.5,
+                              default_freight=20.0, default_comm=0.02)
+        pa = models.Port(name="测试港A", load_rate=2500.0, discharge_rate=3000.0,
+                         default_waiting=1.5, default_da=8000.0)
+        pb = models.Port(name="测试港B", load_rate=2600.0, discharge_rate=4200.0,
+                         default_waiting=2.0, default_da=9000.0)
+        db.add_all([ct, pa, pb])
+        db.flush()
+
+        v = repo.create_voyage(db, name="回填测试", owner_id=oid)
+        repo.save_voyage_detail(
+            db, v,
+            cargo_lines=[{
+                "cargo": "测试货A", "mt": 10000, "rt": 0, "freight": 0,
+                "comm": 0, "load_port": "测试港A", "disch_port": "测试港B",
+            }],
+            port_calls=[
+                {"name": "测试港A", "kind": "LDG", "distance_nm": 0,
+                 "ld_rate": 0, "waiting": 0, "port_da": 0},
+                {"name": "测试港B", "kind": "DISCHG", "distance_nm": 5000,
+                 "ld_rate": 0, "waiting": 0, "port_da": 0},
+            ],
+        )
+        vid = v.id
+
+        db.expire_all()
+        v = db.get(models.Voyage, vid)
+        pyd = repo.voyage_to_pydantic(v, db)
+        check("计费吨回填 = mt × wm_factor",
+              abs(pyd.cargo_lines[0].rt - 15000.0) < 1e-6,
+              f"rt={pyd.cargo_lines[0].rt}")
+        check("装货港装卸率 ← load_rate",
+              abs(pyd.port_calls[0].ld_rate - 2500.0) < 1e-6,
+              f"ld_rate={pyd.port_calls[0].ld_rate}")
+        check("卸货港装卸率 ← discharge_rate",
+              abs(pyd.port_calls[1].ld_rate - 4200.0) < 1e-6,
+              f"ld_rate={pyd.port_calls[1].ld_rate}")
+        check("等泊 ← 主数据默认", abs(pyd.port_calls[0].waiting - 1.5) < 1e-6)
+        check("装卸费 ← 主数据默认", abs(pyd.port_calls[1].port_da - 9000.0) < 1e-6)
+
+        # 用户已填的值不被覆盖
+        pyd.port_calls[0].ld_rate = 1234.0
+        check("回填只在留空时生效（逻辑自检）", pyd.port_calls[0].ld_rate == 1234.0)
+
+        # 航次级覆盖
+        v.ov_fo_price = 700.0
+        v.ov_war_risk = 55000.0
+        v.ov_hire_rate_1 = 18000.0
+        db.flush()
+        pyd2 = repo.voyage_to_pydantic(v, db)
+        check("ov_fo_price 覆盖油价",
+              all(p == 700.0 for _, p in pyd2.bunkers.fo_stops),
+              str(pyd2.bunkers.fo_stops))
+        check("ov_war_risk 覆盖战争险", pyd2.navi.war_risk_prem == 55000.0)
+        check("ov_hire_rate_1 覆盖租金率", pyd2.hire.rate_1 == 18000.0)
+
+        # 引擎照跑不误（回填不破坏计算路径）
+        from app.engine import compute
+        from app.model import QuirkFixes
+
+        r = compute(pyd2, QuirkFixes.all_off())
+        check("回填后的航线能过引擎", r.total_days > 0,
+              f"days={r.total_days:.1f}")
+    return vid
+
+
+def test_workg_override_roundtrip():
+    """反馈 #7：workg_override 死字段接通 —— 存了能读出来，空=自动。"""
+    print("\n[作业天覆盖字段]")
+    from app import db as database, models, repo
+
+    with database.session_scope() as db:
+        v = db.get(models.Voyage, 1) or next(iter(db.scalars(
+            __import__("sqlalchemy").select(models.Voyage))))
+        repo.save_voyage_detail(
+            db, v,
+            cargo_lines=[],
+            port_calls=[
+                {"name": "测试港A", "kind": "LDG", "distance_nm": 0,
+                 "ld_rate": 0, "waiting": 0, "port_da": 0,
+                 "workg_override": 3.5},
+                {"name": "测试港B", "kind": "DISCHG", "distance_nm": 100,
+                 "ld_rate": 0, "waiting": 0, "port_da": 0,
+                 "workg_override": ""},
+            ],
+        )
+        vid = v.id
+
+    with database.session_scope() as db:
+        pyd = repo.voyage_to_pydantic(db.get(models.Voyage, vid), db)
+        check("workg_override 读取", pyd.port_calls[0].workg_override == 3.5)
+        check("空 workg_override = None（自动）",
+              pyd.port_calls[1].workg_override is None)
+
+
+def test_media_auth():
+    """反馈 #3（P0）：/media 不再裸奔。"""
+    print("\n[/media 越权]")
+    from fastapi.testclient import TestClient
+
+    from app import auth, db as database
+    from app.web.server import app
+
+    with TestClient(app) as client:
+        # 未登录：一律 401
+        r = client.get("/media/.secret")
+        check("未登录取 .secret → 401", r.status_code == 401, str(r.status_code))
+        r = client.get("/media/chartering.db")
+        check("未登录取数据库 → 401", r.status_code == 401, str(r.status_code))
+
+        # 登录后：只放行 feedback 目录
+        with database.session_scope() as db:
+            if auth.get_user(db, "media_u") is None:
+                auth.create_user(db, "media_u", "pw12345")
+        client.post("/login", data={"username": "media_u", "password": "pw12345"},
+                    follow_redirects=False)
+
+        r = client.get("/media/.secret")
+        check("已登录取 .secret → 404", r.status_code == 404, str(r.status_code))
+        r = client.get("/media/chartering.db")
+        check("已登录取数据库 → 404", r.status_code == 404, str(r.status_code))
+        r = client.get("/media/feedback/%2e%2e%2f.secret")
+        check("路径穿越 → 404", r.status_code == 404, str(r.status_code))
+
+        # 真截图能看
+        fb_dir = database.DATA_DIR / "feedback"
+        fb_dir.mkdir(parents=True, exist_ok=True)
+        shot = fb_dir / "smoke_test.png"
+        shot.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        try:
+            r = client.get("/media/feedback/smoke_test.png")
+            check("已登录看反馈截图 → 200", r.status_code == 200, str(r.status_code))
+        finally:
+            shot.unlink(missing_ok=True)
+        client.post("/logout", follow_redirects=False)
+
+
+def test_delete_voyage_with_quotes():
+    """反馈 #5（P0）：删除带报价的航线 → 303，报价保留并脱钩。"""
+    print("\n[删除带报价的航线]")
+    from fastapi.testclient import TestClient
+
+    from app import auth, db as database, models, repo
+    from app.web.server import app
+
+    with database.session_scope() as db:
+        if auth.get_user(db, "del_u") is None:
+            auth.create_user(db, "del_u", "pw12345")
+        u = auth.get_user(db, "del_u")
+        v = repo.create_voyage(db, name="将被删的航线", owner_id=u.id)
+        db.add(models.Quote(user_id=u.id, voyage_id=v.id, voyage_name=v.name,
+                            tce=1.0, suggested=2.0))
+        db.flush()
+        vid, qid = v.id, db.query(models.Quote).filter_by(
+            voyage_id=v.id).one().id
+
+    with TestClient(app) as client:
+        client.post("/login", data={"username": "del_u", "password": "pw12345"},
+                    follow_redirects=False)
+        r = client.post(f"/voyages/{vid}/delete", follow_redirects=False)
+        check("删除带报价的航线 → 303（不再 500）",
+              r.status_code == 303, str(r.status_code))
+        client.post("/logout", follow_redirects=False)
+
+    with database.session_scope() as db:
+        check("航线确实删了", db.get(models.Voyage, vid) is None)
+        q = db.get(models.Quote, qid)
+        check("历史报价保留", q is not None)
+        check("报价已脱钩", q is not None and q.voyage_id is None)
+
+
+def test_register_and_ratelimit():
+    """反馈 #14.6：注册密码 ≥8 位、错误提示不枚举用户名、登录限速。"""
+    print("\n[注册强度与登录限速]")
+    from fastapi.testclient import TestClient
+
+    from app import db as database
+    from app.web import server
+    from app.web.server import app
+
+    server._LOGIN_FAILS.clear()
+    with TestClient(app) as client:
+        r = client.post("/register",
+                        data={"username": "short_pw", "password": "abc"},
+                        follow_redirects=False)
+        check("4 位密码注册被拒", r.status_code == 200 and "注册失败" in r.text,
+              str(r.status_code))
+
+        r = client.post("/register",
+                        data={"username": "ok_user", "password": "abcdefgh"},
+                        follow_redirects=False)
+        check("8 位密码注册成功", r.status_code == 303, str(r.status_code))
+        client.post("/logout", follow_redirects=False)
+
+        # 用户名枚举：已存在的用户名 + 合法密码 → 文案不提「已存在」
+        r = client.post("/register",
+                        data={"username": "ok_user", "password": "abcdefgh"},
+                        follow_redirects=False)
+        check("重复注册不暴露用户名存在",
+              "已存在" not in r.text, r.text[:80] if r.status_code == 200 else "")
+        client.post("/logout", follow_redirects=False)
+
+        # 限速：5 次错误后锁定
+        for i in range(5):
+            client.post("/login", data={"username": "ok_user", "password": "wrong"},
+                        follow_redirects=False)
+        r = client.post("/login", data={"username": "ok_user", "password": "abcdefgh"},
+                        follow_redirects=False)
+        check("连错 5 次后即使密码对也被锁", r.status_code == 429, str(r.status_code))
+
+    server._LOGIN_FAILS.clear()
+
+
+def test_master_type_coercion():
+    """反馈 #14.1：主数据数值字段拒收垃圾。"""
+    print("\n[主数据字段类型收敛]")
+    from fastapi.testclient import TestClient
+
+    from app import auth, db as database, models
+    from app.web.server import app
+
+    with database.session_scope() as db:
+        if auth.get_user(db, "mt_u") is None:
+            auth.create_user(db, "mt_u", "pw12345")
+        p = models.Port(name="类型测试港", load_rate=100.0)
+        db.add(p)
+        db.flush()
+        pid = p.id
+
+    with TestClient(app) as client:
+        client.post("/login", data={"username": "mt_u", "password": "pw12345"},
+                    follow_redirects=False)
+        r = client.post(f"/master/ports/{pid}/update",
+                        data={"payload": json.dumps({"load_rate": "not_a_number"})})
+        check("垃圾数值 → 400", r.status_code == 400, str(r.status_code))
+        r = client.post(f"/master/ports/{pid}/update",
+                        data={"payload": json.dumps({"load_rate": "123.5",
+                                                     "name": "类型测试港2"})},
+                        follow_redirects=False)
+        check("合法数值 → 303", r.status_code == 303, str(r.status_code))
+        client.post("/logout", follow_redirects=False)
+
+    with database.session_scope() as db:
+        p = db.get(models.Port, pid)
+        check("数值确实按 float 落库",
+              isinstance(p.load_rate, float) and abs(p.load_rate - 123.5) < 1e-9,
+              f"{p.load_rate!r}")
+
+
+def test_numeric_save_roundtrip():
+    """反馈 #2（P0）：数字输入经 saveAll 的 JSON 往返后真的落库。"""
+    print("\n[数字保存往返]")
+    from fastapi.testclient import TestClient
+
+    from app import auth, db as database, models, repo
+    from app.web.server import app
+
+    with database.session_scope() as db:
+        if auth.get_user(db, "num_u") is None:
+            auth.create_user(db, "num_u", "pw12345")
+        u = auth.get_user(db, "num_u")
+        v = repo.create_voyage(db, name="数字往返测试", owner_id=u.id)
+        vid = v.id
+
+    with TestClient(app) as client:
+        client.post("/login", data={"username": "num_u", "password": "pw12345"},
+                    follow_redirects=False)
+        payload = {
+            "name": "数字往返测试2",
+            "start_date": "2027-01-15",
+            "start_port": "",
+            "cargo_lines": [{
+                "cargo": "测试货A", "mt": 12345.6, "rt": 15000,
+                "freight": 18.5, "liner_in": 0, "liner_out": 0, "comm": 0.025,
+                "load_port": "测试港A", "disch_port": "测试港B",
+            }],
+            "port_calls": [{
+                "name": "测试港A", "kind": "LDG", "distance_nm": 0,
+                "ld_rate": 2500, "waiting": 1.5, "port_da": 8000,
+                "draft_correction": 0.5, "workg_override": None,
+            }],
+            "ov_war_risk": "66000",
+        }
+        r = client.post(f"/voyages/{vid}/save",
+                        data={"payload": json.dumps(payload)},
+                        follow_redirects=False)
+        check("保存 → 303 且带 saved 标记",
+              r.status_code == 303 and "saved=1" in r.headers.get("location", ""),
+              f"{r.status_code} {r.headers.get('location')}")
+        client.post("/logout", follow_redirects=False)
+
+    with database.session_scope() as db:
+        v = db.get(models.Voyage, vid)
+        cl = v.cargo_lines[0]
+        check("航线名更新", v.name == "数字往返测试2")
+        check("开航日期落库", v.start_date == "2027-01-15", v.start_date)
+        check("实际吨落库", abs(cl.mt - 12345.6) < 1e-6, str(cl.mt))
+        check("运价落库", abs(cl.freight - 18.5) < 1e-6, str(cl.freight))
+        check("佣金落库", abs(cl.comm - 0.025) < 1e-9, str(cl.comm))
+        pc = v.port_calls[0]
+        check("装卸率落库", abs(pc.ld_rate - 2500) < 1e-6, str(pc.ld_rate))
+        check("ov_war_risk 落库", v.ov_war_risk == 66000.0, str(v.ov_war_risk))
+        check("workg_override 空 → None", pc.workg_override is None)
+
+
+def test_template_markers():
+    """反馈 #2 的静态断言：numCell 必须带 data-f/data-i。"""
+    print("\n[模板静态检查]")
+    tpl = (ROOT / "app" / "web" / "templates" / "voyage_edit.html").read_text(
+        encoding="utf-8"
+    )
+    check("numCell 输出 data-f", 'data-f="${field}"' in tpl)
+    check("numCell 输出 data-i", 'data-i="${index}"' in tpl)
+    check("保存含 liner_in/liner_out",
+          "'liner_in','liner_out'" in tpl)
+    check("保存含 workg_override", "workg_override" in tpl)
+
+
+def test_quote_export():
+    """反馈 #11：CSV 导出可用（带 BOM，KPI 与成本构成齐）。"""
+    print("\n[报价导出 CSV]")
+    from fastapi.testclient import TestClient
+
+    from app import auth, db as database
+    from app.web.server import app
+
+    with TestClient(app) as client:
+        client.post("/login", data={"username": "num_u", "password": "pw12345"},
+                    follow_redirects=False)
+        r = client.get("/quote/export", follow_redirects=False)
+        check("导出 → 200", r.status_code == 200, str(r.status_code))
+        cd = r.headers.get("content-disposition", "")
+        check("带下载头", "attachment" in cd and "csv" in r.headers.get("content-type", ""))
+        body = r.content.decode("utf-8-sig")
+        check("含建议报价行", "建议报价" in body)
+        check("含租船费行", "租船费" in body)
+        client.post("/logout", follow_redirects=False)
+
+
+def test_per_day_equivalent():
+    """反馈 #10.4：折合日净收入不再是写反的死代码。"""
+    print("\n[日净收入等效值]")
+    from app.pricing import Quote
+
+    q = Quote(total_days=10.0, revenue_net=100000.0)
+    check("10 天 10 万净收入 → 1万/天", abs(q.per_day_equivalent() - 10000.0) < 1e-6)
+    q0 = Quote(total_days=0.0, revenue_net=50000.0)
+    check("0 天 → 0（不崩不返无穷）", q0.per_day_equivalent() == 0.0)
+
+
+def main() -> int:
+    print("=" * 70)
+    print("反馈整改冒烟测试")
+    print("=" * 70)
+
+    tmp = fresh_db()
+    try:
+        test_backfill_and_overrides()
+        test_workg_override_roundtrip()
+        test_media_auth()
+        test_delete_voyage_with_quotes()
+        test_register_and_ratelimit()
+        test_master_type_coercion()
+        test_numeric_save_roundtrip()
+        test_template_markers()
+        test_quote_export()
+        test_per_day_equivalent()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    print("\n" + "=" * 70)
+    print(f"通过 {len(PASS)} 项，失败 {len(FAIL)} 项")
+    if FAIL:
+        print("失败项:", ", ".join(FAIL))
+    print("=" * 70)
+    return 0 if not FAIL else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

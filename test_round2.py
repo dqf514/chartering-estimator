@@ -396,7 +396,7 @@ def test_admin_gates():
 
     html = {"Accept": "text/html,application/xhtml+xml"}
     with TestClient(app) as client:
-        client.post("/register", data={"username": "plain_u", "password": "pw1234"},
+        client.post("/register", data={"username": "plain_u", "password": "pw123456"},
                     follow_redirects=False)
 
         # 1) 普通用户：/settings 被送回首页（浏览器导航）

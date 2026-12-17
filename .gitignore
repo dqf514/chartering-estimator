@@ -6,6 +6,8 @@
 # 脱敏词表：列出真实船名/港口名，绝不能公开
 data/sanitize_map.json
 data/sheet_map.json
+# 港口别名表（中文/缩写 → 规范名）：含真实港口名，属本地数据
+data/port_aliases.json
 
 # ===== 本地数据库与密钥 =====
 data/chartering.db
