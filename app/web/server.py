@@ -77,6 +77,15 @@ def _startup() -> None:
 
     import_xlsx.ensure_seeded(owner_id=1)
 
+    # 后台预取 UN/LOCODE 港口坐标列表（~7MB，一次性）——新港口自动补坐标用。
+    # 不阻塞启动；失败也没关系，主数据页「自动补全坐标」会再试。
+    import threading
+
+    from app.intel import geocode
+
+    if not geocode.dataset_ready():
+        threading.Thread(target=geocode.ensure_dataset, daemon=True).start()
+
 
 FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/media", StaticFiles(directory=str(database.DATA_DIR)), name="media")
@@ -587,7 +596,8 @@ TAB_MAP = {
     "vessels": (models.Vessel, ["name", "dwt", "grt", "built_year",
                                  "speed_ballast", "speed_laden",
                                  "fo_ballast", "fo_laden", "remark"]),
-    "ports": (models.Port, ["name", "country", "load_rate", "discharge_rate",
+    "ports": (models.Port, ["name", "country", "latitude", "longitude",
+                             "load_rate", "discharge_rate",
                              "default_waiting", "default_da", "default_distance", "remark"]),
     "cargos": (models.CargoType, ["name", "default_freight", "default_comm",
                                    "wm_factor", "remark"]),
@@ -701,6 +711,29 @@ def master_create(request: Request, tab: str, payload: str = Form(...)):
                 setattr(row, f, vals[f])
         db.add(row)
     return RedirectResponse(f"/master?tab={tab}", status_code=303)
+
+
+@app.post("/master/ports/geocode")
+def master_ports_geocode(request: Request, payload: str = Form(default="{}")):
+    """补全港口经纬度：UN/LOCODE 列表（本地缓存）优先，Open-Meteo 兜底。
+
+    主数据全员可维护，这里不设管理员门槛。首次会下载 ~7MB 列表，可能慢几秒。
+    payload 可带 {"ids": [3,5]} 只补指定港口；缺省补所有缺坐标的启用港口。
+    """
+    u = _user(request)
+    if u is None:
+        return JSONResponse({"ok": False, "msg": "未登录"}, status_code=401)
+    try:
+        ids = json.loads(payload or "{}").get("ids") or None
+    except json.JSONDecodeError:
+        ids = None
+
+    from app.intel import geocode
+
+    with database.session_scope() as db:
+        res = geocode.fill_missing_coords(db, ids)
+    _invalidate_master_caches()
+    return {"ok": True, **res}
 
 
 @app.post("/master/navi/update")

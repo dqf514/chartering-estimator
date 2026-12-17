@@ -40,7 +40,9 @@
     ('fo_laden','满载油耗','number'), ('remark','备注','text')
   ],
   'ports': [
-    ('name','港口名','text'), ('country','国家(英文)','text'), ('load_rate','装率','number'),
+    ('name','港口名','text'), ('country','国家(英文)','text'),
+    ('latitude','纬度','number'), ('longitude','经度','number'),
+    ('load_rate','装率','number'),
     ('discharge_rate','卸率','number'), ('default_waiting','默认等泊','number'),
     ('default_da','默认装卸费','number'), ('default_distance','默认航距','number'),
     ('remark','备注','text')
@@ -55,8 +57,15 @@
 <div class="card">
   <div class="flex items-center justify-between mb-3">
     <div class="section-title mb-0">{{ dict(vessels='船舶', ports='港口', cargos='货种')[tab] }}</div>
-    <button type="button" class="btn-primary btn-sm"
-            onclick="openMasterModal('{{ tab }}')">+ 新增</button>
+    <div class="flex items-center gap-2">
+      {% if tab == 'ports' %}
+      <button type="button" class="btn-ghost btn-sm" id="geocode-btn"
+              onclick="geocodePorts(this)"
+              title="UN/LOCODE 港口级坐标优先，Open-Meteo 城市级兜底">🌐 自动补全坐标</button>
+      {% endif %}
+      <button type="button" class="btn-primary btn-sm"
+              onclick="openMasterModal('{{ tab }}')">+ 新增</button>
+    </div>
   </div>
 
   <div class="overflow-x-auto">
@@ -103,6 +112,9 @@
   <p class="text-xs text-gray-400 mt-3">
     {% if tab == 'ports' %}
     ⚠ 装卸率与等泊时间没有免费公开数据源，这里的值是经验基准，界面会标「② 内置基准」。
+    坐标来自 UN/LOCODE 官方列表（港口级）+ Open-Meteo 地理编码（城市级兜底），
+    「自动补全坐标」只填空缺、不覆盖手填值；河口港（长江/尼日尔河三角洲）
+    坐标能补上，但海况查询可能无数据（海洋模式不覆盖江河，会如实报「查不到」）。
     {% elif tab == 'vessels' %}
     航速与油耗分属不同参数：航速对应原表的 K34/K35，油耗对应 M34/M35，别混。
     {% else %}
@@ -195,6 +207,32 @@ function saveInline(tab, id, btn) {
   form.appendChild(inp);
   document.body.appendChild(form);
   form.submit();
+}
+
+async function geocodePorts(btn) {
+  const orig = btn.textContent;
+  btn.textContent = '补全中…（首次需下载 ~7MB 列表）';
+  btn.disabled = true;
+  try {
+    const fd = new FormData();
+    fd.append('payload', JSON.stringify({ids: []}));
+    const r = await fetch('/master/ports/geocode', {method: 'POST', body: fd});
+    const j = await r.json();
+    if (j.ok) {
+      const n = (j.filled || []).length, x = (j.failed || []).length;
+      let msg = `坐标补全完成：填入 ${n} 个`;
+      if (x) msg += `，${x} 个没查到：` + j.failed.map(f => f.name).join('、');
+      msg += '\n\n数据来源：' + (j.dataset === 'updated' ? 'UN/LOCODE 列表已更新' : 'UN/LOCODE 本地缓存') + ' + Open-Meteo 兜底';
+      alert(msg);
+      location.reload();
+    } else {
+      alert(j.msg || '补全失败');
+      btn.textContent = orig; btn.disabled = false;
+    }
+  } catch (e) {
+    alert('请求失败：' + e);
+    btn.textContent = orig; btn.disabled = false;
+  }
 }
 
 function saveNavi(id) {

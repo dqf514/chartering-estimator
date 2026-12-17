@@ -255,6 +255,7 @@ def ensure_master_rows(
     下拉框允许自由输入。若不入库，按名字做精确匹配的计算会找不到
     装卸率/等泊/默认运价而静默按 0 处理 —— 先登记空壳（remark 标「待维护」），
     用户有时间再补经验值。匹配不区分大小写；命中已归档记录时恢复而非重复建。
+    新港口顺手补经纬度（仅本地 UN/LOCODE 索引，全球唯一命中才填，不联网）。
 
     返回 {"ports": [...新登记名], "cargos": [...]}，供调用方提示。
     """
@@ -279,6 +280,8 @@ def ensure_master_rows(
         db.flush()
         table[key] = row
         added[kind].append(name)
+        if kind == "ports":
+            _autofill_port_coords(row)
 
     for cl in cargo_lines or []:
         touch("cargos", cl.get("cargo"))
@@ -287,6 +290,17 @@ def ensure_master_rows(
     for pc in port_calls or []:
         touch("ports", pc.get("name"))
     return added
+
+
+def _autofill_port_coords(row) -> None:
+    """新登记港口补经纬度。失败/查不到都静默跳过 —— 坐标是锦上添花，
+    不能影响主数据登记，更不能让保存航线依赖外网。"""
+    try:
+        from .intel import geocode
+
+        geocode.autofill_new_port(row)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _f(v, default: float = 0.0) -> float:

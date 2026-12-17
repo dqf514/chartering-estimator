@@ -23,10 +23,11 @@ MARINE_URL = "https://marine-api.open-meteo.com/v1/marine"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
 # 港口坐标（纬度, 经度）。
-# **优先读主数据库**（用户在「主数据 → 港口」页维护经纬度），
-# 下面的常量只是数据库为空时的兜底示例。
-# 实测：部分内河/河口港（如长江沿岸）在 FreeGeoDB/LINERLIB 里查不到，
-# 需要手工填坐标。
+# **优先读主数据库** —— 「主数据 → 港口」页可手填，也可点「自动补全坐标」
+# 从 UN/LOCODE / Open-Meteo 自动取（见 app/intel/geocode.py，
+# 旧的 FreeGeoDB/LINERLIB 源已失效）。下面的常量只是数据库为空时的兜底。
+# 实测：河口港（长江沿岸、尼日尔河三角洲）坐标查得到，但海洋模式
+# 在那些点返回 null 波高，fetch_wave_height 会如实报「查不到」。
 PORT_COORDS_FALLBACK: dict[str, tuple[float, float]] = {
     "sgp": (1.26, 103.83),
     "singapore": (1.26, 103.83),
