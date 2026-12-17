@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}登录 · 航次报价估算器{% endblock %}
+
+{% block content %}
+<div class="max-w-md mx-auto mt-16">
+  <div class="text-center mb-8">
+    <h1 class="text-2xl font-semibold text-gray-900">航次报价估算器</h1>
+    <p class="text-sm text-gray-500 mt-1">散货船航次成本核算与报价</p>
+  </div>
+
+  {% if err %}
+  <div class="mb-4 p-3 bg-red-50 border border-red-200 rounded-md text-sm text-red-700">
+    {{ err }}
+  </div>
+  {% endif %}
+
+  <div class="card">
+    <div class="flex gap-1 mb-5 border-b border-gray-200">
+      <button type="button" id="tab-login" onclick="switchTab('login')"
+              class="px-4 py-2 text-sm font-medium border-b-2 border-blue-600 text-blue-700">
+        登录
+      </button>
+      <button type="button" id="tab-reg" onclick="switchTab('reg')"
+              class="px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700">
+        注册
+      </button>
+    </div>
+
+    <form method="post" action="/login" id="form-login">
+      <div class="mb-3">
+        <label class="label">用户名</label>
+        <input class="input" name="username" required autofocus autocomplete="username">
+      </div>
+      <div class="mb-4">
+        <label class="label">密码</label>
+        <input class="input" type="password" name="password" required autocomplete="current-password">
+      </div>
+      <button class="btn-primary w-full" type="submit">登录</button>
+    </form>
+
+    <form method="post" action="/register" id="form-reg" class="hidden">
+      <div class="mb-3">
+        <label class="label">用户名</label>
+        <input class="input" name="username" autocomplete="off">
+      </div>
+      <div class="mb-4">
+        <label class="label">密码</label>
+        <input class="input" type="password" name="password" autocomplete="new-password">
+        <p class="text-xs text-gray-500 mt-1">至少 4 位。用于区分不同使用者，历史报价按用户隔离。</p>
+      </div>
+      <button class="btn-primary w-full" type="submit">创建账号并登录</button>
+    </form>
+  </div>
+
+  <p class="text-center text-xs text-gray-400 mt-6">
+    首次使用可注册新账号；系统会自动创建管理员账号。
+  </p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function switchTab(which) {
+  const isLogin = which === 'login';
+  document.getElementById('form-login').classList.toggle('hidden', !isLogin);
+  document.getElementById('form-reg').classList.toggle('hidden', isLogin);
+  const a = document.getElementById('tab-login');
+  const b = document.getElementById('tab-reg');
+  a.className = isLogin
+    ? 'px-4 py-2 text-sm font-medium border-b-2 border-blue-600 text-blue-700'
+    : 'px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700';
+  b.className = isLogin
+    ? 'px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700'
+    : 'px-4 py-2 text-sm font-medium border-b-2 border-blue-600 text-blue-700';
+}
+{% if err %}switchTab('reg'){% endif %}
+</script>
+{% endblock %}

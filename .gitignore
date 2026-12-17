@@ -1,0 +1,38 @@
+# ===== 真实经营数据（永不提交）=====
+# 所有工作簿都不提交（含用户的真实模型表）
+*.xlsx
+!data/sample.xlsx
+
+# 脱敏词表：列出真实船名/港口名，绝不能公开
+data/sanitize_map.json
+data/sheet_map.json
+
+# ===== 本地数据库与密钥 =====
+data/chartering.db
+data/chartering.db-wal
+data/chartering.db-shm
+data/.secret
+.env
+.env.local
+
+# ===== 运行时产物 =====
+data/cache/
+data/feedback/
+data/truth.json
+
+# 合成数据的对账基准可以公开（由 sample.xlsx 派生，不含真实经营数据）
+!data/sample_truth.json
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# ===== 编辑器/系统 =====
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

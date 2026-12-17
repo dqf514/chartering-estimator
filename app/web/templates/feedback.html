@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}反馈{% endblock %}
+
+{% block content %}
+<h1 class="text-xl font-semibold text-gray-900 mb-1">反馈队列</h1>
+<p class="text-sm text-gray-500 mb-5">
+  像 PR 一样评审：提交 → 待评审 → 采纳/驳回。可附截图，也可推成 GitHub Issue。
+</p>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+
+  <!-- 提交 -->
+  <div class="card">
+    <div class="section-title">提交反馈</div>
+    <form id="fb-form" onsubmit="return submitFb(event)">
+      <div class="mb-3">
+        <label class="label">标题</label>
+        <input class="input" id="fb-title" required maxlength="200"
+               placeholder="例：泰州装卸率偏高导致天数算少">
+      </div>
+      <div class="mb-3">
+        <label class="label">类别</label>
+        <select class="input" id="fb-cat">
+          <option value="bug">缺陷</option>
+          <option value="data">数据问题</option>
+          <option value="feature">功能建议</option>
+          <option value="calc">计算口径</option>
+        </select>
+      </div>
+      <div class="mb-3">
+        <label class="label">说明</label>
+        <textarea class="input" id="fb-desc" rows="5" required
+                  placeholder="现象、期望、复现步骤"></textarea>
+      </div>
+      <div class="mb-3">
+        <label class="label">截图</label>
+        <input type="file" id="fb-shot" accept="image/*" class="text-sm">
+        <p class="text-xs text-gray-400 mt-1">可直接粘贴图片（Ctrl+V）到说明框</p>
+        <img id="fb-preview" class="hidden mt-2 max-h-40 rounded border border-gray-200">
+      </div>
+      <button class="btn-primary w-full" type="submit">提交</button>
+    </form>
+    <div id="fb-msg" class="mt-3 text-sm"></div>
+  </div>
+
+  <!-- 列表 -->
+  <div class="lg:col-span-2 card">
+    <div class="flex items-center justify-between mb-3">
+      <div class="section-title mb-0">队列（{{ items|length }}）</div>
+      <div class="flex gap-1">
+        {% for s, label in [('', '全部'), ('pending','待评审'), ('accepted','已采纳'), ('rejected','已驳回')] %}
+        <a href="/feedback?status={{ s }}"
+           class="btn-sm {{ 'btn-primary' if cur_status == s else 'btn-ghost' }}">{{ label }}</a>
+        {% endfor %}
+      </div>
+    </div>
+
+    {% if not items %}
+    <p class="text-sm text-gray-500">队列为空。</p>
+    {% else %}
+    <div class="space-y-3">
+      {% for f in items %}
+      <div class="border border-gray-200 rounded-lg p-4">
+        <div class="flex items-start justify-between gap-3 flex-wrap">
+          <div class="flex-1 min-w-0">
+            <div class="font-medium text-gray-900">#{{ f.id }} {{ f.title }}</div>
+            <div class="flex gap-2 items-center mt-1 text-xs text-gray-500 flex-wrap">
+              <span class="chip-gray">{{ f.category }}</span>
+              {% if f.status == 'pending' %}<span class="chip-warn">待评审</span>
+              {% elif f.status == 'accepted' %}<span class="chip-ok">已采纳</span>
+              {% elif f.status == 'rejected' %}<span class="chip-bad">已驳回</span>
+              {% else %}<span class="chip-ok">已完成</span>{% endif %}
+              <span>{{ f.created_at[:16].replace('T',' ') }}</span>
+              {% if f.pushed_issue_url %}
+              <a href="{{ f.pushed_issue_url }}" target="_blank"
+                 class="text-blue-600 underline">已推 Issue</a>
+              {% endif %}
+            </div>
+            <div class="text-sm text-gray-700 mt-2 whitespace-pre-wrap">{{ f.description }}</div>
+            {% if f.review_note %}
+            <div class="text-xs text-gray-500 mt-2 p-2 bg-gray-50 rounded">
+              评审意见：{{ f.review_note }}
+            </div>
+            {% endif %}
+            {% if f.screenshot_path %}
+            <a href="/media/{{ f.screenshot_path }}" target="_blank">
+              <img src="/media/{{ f.screenshot_path }}"
+                   class="mt-2 max-h-48 rounded border border-gray-200">
+            </a>
+            {% endif %}
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            {% if f.status == 'pending' %}
+            <form method="post" action="/feedback/{{ f.id }}/review" class="inline">
+              <input type="hidden" name="status" value="accepted">
+              <button class="btn-ghost btn-sm w-full" type="submit">采纳</button>
+            </form>
+            <form method="post" action="/feedback/{{ f.id }}/review" class="inline">
+              <input type="hidden" name="status" value="rejected">
+              <button class="btn-danger btn-sm w-full" type="submit">驳回</button>
+            </form>
+            {% endif %}
+            <button class="btn-ghost btn-sm" type="button"
+                    onclick="pushIssue({{ f.id }}, this)">推 GitHub</button>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let shotData = '';
+
+document.getElementById('fb-shot').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (file.size > 4 * 1024 * 1024) {
+    alert('图片超过 4MB'); e.target.value = ''; return;
+  }
+  const r = new FileReader();
+  r.onload = () => {
+    shotData = r.result;
+    const img = document.getElementById('fb-preview');
+    img.src = shotData;
+    img.classList.remove('hidden');
+  };
+  r.readAsDataURL(file);
+});
+
+// 支持直接 Ctrl+V 粘图
+document.getElementById('fb-desc').addEventListener('paste', e => {
+  const items = e.clipboardData?.items || [];
+  for (const it of items) {
+    if (it.type.startsWith('image/')) {
+      const file = it.getAsFile();
+      const r = new FileReader();
+      r.onload = () => {
+        shotData = r.result;
+        const img = document.getElementById('fb-preview');
+        img.src = shotData;
+        img.classList.remove('hidden');
+        const msg = document.getElementById('fb-msg');
+        msg.innerHTML = '<span class="text-green-600">✓ 截图已附加</span>';
+      };
+      r.readAsDataURL(file);
+      e.preventDefault();
+      return;
+    }
+  }
+});
+
+async function submitFb(ev) {
+  ev.preventDefault();
+  const msg = document.getElementById('fb-msg');
+  msg.innerHTML = '<span class="text-gray-500">提交中…</span>';
+  try {
+    const r = await fetch('/feedback/new', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        title: document.getElementById('fb-title').value,
+        description: document.getElementById('fb-desc').value,
+        category: document.getElementById('fb-cat').value,
+        screenshot: shotData,
+      }),
+    });
+    const j = await r.json();
+    if (j.ok) {
+      msg.innerHTML = '<span class="text-green-600">✓ 已提交</span>';
+      setTimeout(() => location.reload(), 700);
+    } else {
+      msg.innerHTML = '<span class="text-red-600">' + (j.error || '提交失败') + '</span>';
+    }
+  } catch (e) {
+    msg.innerHTML = '<span class="text-red-600">请求失败: ' + e + '</span>';
+  }
+  return false;
+}
+
+async function pushIssue(id, btn) {
+  const orig = btn.textContent;
+  btn.textContent = '推送中…';
+  btn.disabled = true;
+  try {
+    const r = await fetch('/feedback/' + id + '/push', {method: 'POST'});
+    const j = await r.json();
+    btn.textContent = orig;
+    btn.disabled = false;
+    if (j.ok) { location.reload(); } else { alert(j.msg); }
+  } catch (e) {
+    btn.textContent = orig;
+    btn.disabled = false;
+    alert('请求失败: ' + e);
+  }
+}
+</script>
+{% endblock %}

@@ -1,0 +1,420 @@
+{% extends "base.html" %}
+{% block title %}报价 · {{ current.name }}{% endblock %}
+
+{% block content %}
+
+<!-- ===== 顶部：航线选择 + 报价结果 ===== -->
+<div class="flex items-end justify-between gap-4 mb-5 flex-wrap">
+  <div>
+    <h1 class="text-xl font-semibold text-gray-900">{{ current.name }}</h1>
+    <p class="text-sm text-gray-500 mt-0.5">
+      {{ v.vessel.name }} · {{ "{:,.0f}".format(v.vessel.dwt) }} DWT ·
+      {{ v.vessel.built_year }} 年建造
+    </p>
+  </div>
+
+  <div class="flex items-end gap-3">
+    <div>
+      <label class="label">切换航线</label>
+      <select class="input" id="voyage-select" onchange="gotoVoyage(this.value)">
+        {% for vv in voyages %}
+        <option value="{{ vv.id }}" {% if vv.id == current.id %}selected{% endif %}>{{ vv.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <a href="/voyages/{{ current.id }}" class="btn-ghost">编辑航线</a>
+  </div>
+</div>
+
+<!-- ===== 报价主卡 ===== -->
+<div class="bg-white border border-blue-200 rounded-lg shadow-sm p-6 mb-5">
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div>
+      <div class="text-xs font-medium text-gray-500 mb-1">建议报价</div>
+      <div class="text-4xl font-bold text-blue-600 tracking-tight">
+        {{ "%.2f"|format(quote.suggested) }}
+        <span class="text-base font-normal text-gray-500">美元/计费吨</span>
+      </div>
+      <div class="text-sm text-gray-500 mt-2">
+        区间 {{ "%.2f"|format(quote.low) }} ~ {{ "%.2f"|format(quote.high) }}
+        <span class="mx-2 text-gray-300">|</span>
+        底线（盈亏平衡）{{ "%.2f"|format(quote.breakeven) }}
+      </div>
+      {% if quote.competitiveness %}
+      <div class="text-sm mt-2 text-gray-700">{{ quote.competitiveness }}</div>
+      {% endif %}
+    </div>
+
+    <div>
+      {% for w in quote.warnings %}
+      <div class="mb-2 p-3 bg-amber-50 border-l-4 border-amber-400 rounded text-sm text-amber-900">
+        ⚠ {{ w }}
+      </div>
+      {% endfor %}
+      {% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
+      <div class="p-3 bg-amber-50 border-l-4 border-amber-400 rounded text-sm text-amber-900">
+        当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
+        使成本虚高、TCE 被低估 3~11%。勾选右侧修正开关可看修正后数值。
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- ===== KPI ===== -->
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
+  <div class="card">
+    <div class="text-xs text-gray-500 mb-1">TCE（日收益）</div>
+    <div class="text-2xl font-semibold tabular-nums">{{ "{:,.0f}".format(res.tce) }}
+      <span class="text-sm font-normal text-gray-400">$/天</span></div>
+  </div>
+  <div class="card">
+    <div class="text-xs text-gray-500 mb-1">航次天数</div>
+    <div class="text-2xl font-semibold tabular-nums">{{ "%.1f"|format(res.total_days) }}
+      <span class="text-sm font-normal text-gray-400">天</span></div>
+  </div>
+  <div class="card">
+    <div class="text-xs text-gray-500 mb-1">总计费吨</div>
+    <div class="text-2xl font-semibold tabular-nums">{{ "{:,.0f}".format(res.total_rt) }}
+      <span class="text-sm font-normal text-gray-400">mt</span></div>
+  </div>
+  <div class="card">
+    <div class="text-xs text-gray-500 mb-1">利润（按明细运价）</div>
+    <div class="text-2xl font-semibold tabular-nums {{ 'text-red-600' if res.profit < 0 else 'text-green-600' }}">
+      {{ "{:,.0f}".format(res.profit) }} <span class="text-sm font-normal text-gray-400">$</span></div>
+  </div>
+</div>
+
+<form method="post" action="/quote">
+<input type="hidden" name="voyage_id" value="{{ current.id }}">
+
+<div class="grid grid-cols-1 xl:grid-cols-3 gap-5">
+
+  <!-- ===== 参数 ===== -->
+  <div class="card">
+    <div class="section-title">报价参数</div>
+
+    <div class="grid grid-cols-2 gap-3 mb-4">
+      <div>
+        <label class="label">目标利润率 (%)</label>
+        <input class="input" type="number" name="target_margin"
+               value="{{ current.target_margin_pct }}" step="0.5" min="-50" max="100">
+      </div>
+      <div>
+        <label class="label">区间浮动 (%)</label>
+        <input class="input" type="number" name="band"
+               value="{{ current.band_pct }}" step="0.5" min="0" max="50">
+      </div>
+    </div>
+
+    <div class="mb-4">
+      <label class="label">燃油单价覆盖</label>
+      <input class="input" type="number" name="fo_price" value="0" step="1" min="0">
+      <p class="text-xs text-gray-400 mt-1">留 0 = 用自动抓取的实测油价</p>
+    </div>
+
+    <div class="border-t border-gray-200 pt-4">
+      <div class="section-title">口径修正开关</div>
+      <div class="space-y-2.5">
+        <label class="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="dedupe_port_da" value="1" class="mt-1"
+                 {% if fixes.dedupe_port_da %}checked{% endif %}>
+          <span>去重 PORT D/A 重复计入
+            <span class="block text-xs text-gray-400">影响最大，当前多计一次港口装卸费</span></span>
+        </label>
+        <label class="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="dedupe_cargo_claim" value="1" class="mt-1"
+                 {% if fixes.dedupe_cargo_claim %}checked{% endif %}>
+          <span>去重 CARGO CLAIM 重复计入
+            <span class="block text-xs text-gray-400">与 MISC 是同一笔，算了两次</span></span>
+        </label>
+        <label class="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="drop_first_leg" value="1" class="mt-1"
+                 {% if fixes.drop_first_leg_days %}checked{% endif %}>
+          <span>剔除首港航段天数
+            <span class="block text-xs text-gray-400">当前航线首段为 0，勾选无变化</span></span>
+        </label>
+        <label class="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="use_curve" value="1" class="mt-1"
+                 {% if fixes.use_consumption_curve %}checked{% endif %}>
+          <span>用实际油耗曲线替代固定 20.5t/天
+            <span class="block text-xs text-gray-400">按航速立方估算，非实测</span></span>
+        </label>
+      </div>
+    </div>
+
+    <button class="btn-primary w-full mt-5" type="submit">重算报价</button>
+    <button class="btn-ghost w-full mt-2" type="button" onclick="toggleIntel()">
+      不取数快速计算
+    </button>
+    <input type="hidden" name="with_intel" id="with-intel" value="1">
+  </div>
+
+  <!-- ===== 成本构成 + 航段 ===== -->
+  <div class="xl:col-span-2 space-y-5">
+    <div class="card">
+      <div class="section-title">成本构成</div>
+      <table class="w-full">
+        <thead><tr>
+          <th class="th">项目</th><th class="th num">金额 ($)</th><th class="th num">占比</th>
+        </tr></thead>
+        <tbody>
+        {% set total = quote.cost_breakdown|sum(attribute=1) %}
+        {% for name, val in quote.cost_breakdown %}
+        <tr>
+          <td class="td">{{ name }}</td>
+          <td class="td num">{{ "{:,.0f}".format(val) }}</td>
+          <td class="td num text-gray-500">{{ "%.1f%%"|format(val/total*100) if total else "-" }}</td>
+        </tr>
+        {% endfor %}
+        <tr class="font-semibold bg-gray-50">
+          <td class="td">合计</td>
+          <td class="td num">{{ "{:,.0f}".format(quote.total_cost) }}</td>
+          <td class="td num">100.0%</td>
+        </tr>
+        </tbody>
+      </table>
+      <p class="text-xs text-gray-400 mt-2">
+        合计含租船费 —— 租船常占总成本 60% 以上，漏算会导致报价直接亏损。
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="section-title">航段排程</div>
+      <div class="overflow-x-auto">
+      <table class="w-full">
+        <thead><tr>
+          <th class="th">港口</th><th class="th num">航距</th><th class="th num">航速</th>
+          <th class="th num">海运</th><th class="th num">作业</th><th class="th num">等泊</th>
+          <th class="th num">装卸费</th>
+        </tr></thead>
+        <tbody>
+        {% for lg in res.legs %}
+          {% if lg.port or lg.distance_nm %}
+          <tr>
+            <td class="td">{{ lg.port or "—" }}</td>
+            <td class="td num">{{ "%.0f"|format(lg.distance_nm) }}</td>
+            <td class="td num text-gray-500">{{ "%.1f"|format(lg.speed) if lg.speed else "—" }}</td>
+            <td class="td num">{{ "%.2f"|format(lg.sea_days) if lg.sea_days else "—" }}</td>
+            <td class="td num">{{ "%.1f"|format(lg.workg) if lg.workg else "—" }}</td>
+            <td class="td num">{{ "%.1f"|format(lg.waiting) if lg.waiting else "—" }}</td>
+            <td class="td num text-gray-500">{{ "{:,.0f}".format(lg.port_da) if lg.port_da else "—" }}</td>
+          </tr>
+          {% endif %}
+        {% endfor %}
+        <tr class="font-semibold bg-gray-50">
+          <td class="td">合计</td>
+          <td class="td num">{{ "{:,.0f}".format(res.total_miles) }}</td>
+          <td class="td"></td>
+          <td class="td num">{{ "%.2f"|format(res.sea_days) }}</td>
+          <td class="td num">{{ "%.2f"|format(res.work_days) }}</td>
+          <td class="td num">{{ "%.2f"|format(res.waiting_days) }}</td>
+          <td class="td num"></td>
+        </tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </div>
+</div>
+</form>
+
+<!-- ===== 粘贴识别 ===== -->
+<div class="card mt-5">
+  <div class="flex items-center justify-between mb-3">
+    <div class="section-title mb-0">粘贴识别货源</div>
+    <span class="text-xs text-gray-400">从邮件/微信复制原文，AI 抽取后自动填入航线</span>
+  </div>
+  <textarea id="paste-box" rows="5" class="input font-mono text-xs"
+            placeholder="例：&#10;Dear, please quote for 40,000 mt cargo-a from port-alpha to port-beta, USD 60/MT, commission 2.5%"></textarea>
+  <div class="flex items-center gap-2 mt-3">
+    <input id="parse-hint" class="input flex-1" placeholder="可选补充说明，例如「按 Panamax 报」">
+    <button class="btn-primary" type="button" onclick="doParse()">识别</button>
+    <button class="btn-ghost" type="button" onclick="clearParse()">清空</button>
+  </div>
+  <div id="parse-result" class="mt-4"></div>
+</div>
+
+<!-- ===== 自动取数 ===== -->
+<div class="card mt-5">
+  <div class="section-title">
+    自动取数 ·
+    <span class="chip-ok">{{ intel.fetched_count }} 项实测</span>
+    <span class="chip-bad ml-1">{{ intel.failed_count }} 项缺口</span>
+  </div>
+  <div class="overflow-x-auto">
+  <table class="w-full">
+    <thead><tr>
+      <th class="th">项目</th><th class="th">状态</th><th class="th num">数值</th><th class="th">来源与说明</th>
+    </tr></thead>
+    <tbody>
+    {% for r in intel.results %}
+    <tr>
+      <td class="td">{{ r.label }}</td>
+      <td class="td">
+        {% if not r.ok %}<span class="chip-bad">✗ 失败</span>
+        {% elif r.is_estimate %}<span class="chip-warn">⚠ 参考价</span>
+        {% elif r.provenance.value == 'fetched' %}<span class="chip-ok">✓ 实测</span>
+        {% else %}<span class="chip-gray">· 基准</span>{% endif %}
+      </td>
+      <td class="td num">
+        {% if r.ok and r.value is not string and r.value is not mapping %}{{ r.value }}{% endif %}
+        <span class="text-gray-400">{{ r.unit }}</span>
+      </td>
+      <td class="td">
+        <div class="text-gray-600">{{ r.source_name }}</div>
+        {% if r.note %}<div class="text-xs text-gray-400 mt-0.5">{{ r.note[:220] }}</div>{% endif %}
+        {% if not r.ok %}<div class="text-xs text-red-500 mt-0.5">{{ r.error[:180] }}</div>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if intel.ai_error %}
+  <div class="mt-3 p-3 bg-amber-50 border-l-4 border-amber-400 rounded text-sm text-amber-900">
+    AI 未启用：{{ intel.ai_error }}<br>
+    已降级为内置规则 —— 报价照常计算，但缺少市场运价区间与风险判断。
+    <a href="/settings" class="underline">去设置 LLM</a>
+  </div>
+  {% endif %}
+</div>
+
+<!-- ===== 来源清单 ===== -->
+<div class="card mt-5">
+  <div class="section-title">数字来源清单</div>
+  <div class="overflow-x-auto">
+  <table class="w-full">
+    <thead><tr>
+      <th class="th">参数</th><th class="th">档次</th><th class="th num">数值</th><th class="th">理由 / 出处</th>
+    </tr></thead>
+    <tbody>
+    {% for s in sources %}
+    <tr>
+      <td class="td">{{ s.label }}</td>
+      <td class="td">
+        {% if s.provenance.value == 'ai' %}<span class="chip-ai">③ AI 推断</span>
+        {% elif s.provenance.value == 'fetched' %}<span class="chip-ok">① 实测抓取</span>
+        {% else %}<span class="chip-warn">② 内置基准</span>{% endif %}
+      </td>
+      <td class="td num">{{ s.value }} {{ s.unit }}</td>
+      <td class="td">
+        <div class="text-gray-600">{{ s.source_name }}
+          {% if s.confidence is not none %}
+          <span class="text-gray-400">· 置信度 {{ "%.0f%%"|format(s.confidence*100) }}</span>
+          {% endif %}
+        </div>
+        {% if s.note %}<div class="text-xs text-gray-400 mt-0.5">{{ s.note[:240] }}</div>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+{% if history %}
+<div class="card mt-5">
+  <div class="section-title">我的报价历史</div>
+  <table class="w-full">
+    <thead><tr>
+      <th class="th">时间</th><th class="th">航线</th><th class="th num">建议报价</th>
+      <th class="th num">盈亏平衡</th><th class="th num">TCE</th>
+    </tr></thead>
+    <tbody>
+    {% for h in history %}
+    <tr>
+      <td class="td text-gray-500 text-xs">{{ h.created_at[:16].replace('T',' ') }}</td>
+      <td class="td">{{ h.voyage_name }}</td>
+      <td class="td num font-medium">{{ "%.2f"|format(h.suggested) }}</td>
+      <td class="td num text-gray-500">{{ "%.2f"|format(h.breakeven) }}</td>
+      <td class="td num text-gray-500">{{ "{:,.0f}".format(h.tce) }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+function gotoVoyage(id) { window.location.href = '/?voyage_id=' + id; }
+
+function toggleIntel() {
+  const el = document.getElementById('with-intel');
+  el.value = el.value === '1' ? '0' : '1';
+}
+
+async function doParse() {
+  const text = document.getElementById('paste-box').value.trim();
+  const box = document.getElementById('parse-result');
+  if (!text) { box.innerHTML = '<div class="text-sm text-red-600">请先粘贴文本</div>'; return; }
+
+  box.innerHTML = '<div class="text-sm text-gray-500">识别中…</div>';
+  try {
+    const r = await fetch('/api/parse', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text, hint: document.getElementById('parse-hint').value}),
+    });
+    const j = await r.json();
+    if (!j.ok) { box.innerHTML = '<div class="text-sm text-red-600">' + esc(j.msg || '识别失败') + '</div>'; return; }
+    renderParse(j.data);
+  } catch (e) {
+    box.innerHTML = '<div class="text-sm text-red-600">请求失败: ' + esc(String(e)) + '</div>';
+  }
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderParse(d) {
+  const lines = d.cargo_lines || [];
+  let html = '';
+  if (d.warnings && d.warnings.length) {
+    html += '<div class="mb-3 p-2 bg-amber-50 rounded text-xs text-amber-800">'
+          + d.warnings.map(esc).join('<br>') + '</div>';
+  }
+  if (d.unknown_fields_dropped && d.unknown_fields_dropped.length) {
+    html += '<div class="mb-2 text-xs text-gray-400">已忽略未知字段: '
+          + d.unknown_fields_dropped.map(esc).join(', ') + '</div>';
+  }
+  if (!lines.length) {
+    html += '<div class="text-sm text-gray-500">未识别出货运行，请检查原文或补充说明。</div>';
+  } else {
+    html += '<div class="section-title mt-2">识别结果（请核对后再保存）</div>';
+    html += '<table class="w-full mb-3"><thead><tr>'
+          + '<th class="th">货种</th><th class="th num">吨</th><th class="th num">计费吨</th>'
+          + '<th class="th num">运价</th><th class="th">装港</th><th class="th">卸港</th>'
+          + '</tr></thead><tbody>';
+    for (const r of lines) {
+      html += '<tr>'
+        + '<td class="td">' + esc(r.cargo || '—') + '</td>'
+        + '<td class="td num">' + (r.mt != null ? r.mt : '—') + '</td>'
+        + '<td class="td num">' + (r.rt != null ? r.rt : '—') + '</td>'
+        + '<td class="td num">' + (r.freight != null ? r.freight : '—') + '</td>'
+        + '<td class="td">' + esc(r.load_port || '—') + '</td>'
+        + '<td class="td">' + esc(r.disch_port || '—') + '</td>'
+        + '</tr>';
+    }
+    html += '</tbody></table>';
+    html += '<p class="text-xs text-gray-400">识别结果不会自动保存。'
+          + '请到 <a class="underline" href="/voyages/{{ current.id }}">航线编辑页</a> 核对后录入。</p>';
+  }
+  if (d.confidence != null) {
+    html += '<div class="text-xs text-gray-400 mt-2">AI 置信度: '
+          + Math.round(d.confidence * 100) + '%</div>';
+  }
+  document.getElementById('parse-result').innerHTML = html;
+}
+
+function clearParse() {
+  document.getElementById('paste-box').value = '';
+  document.getElementById('parse-result').innerHTML = '';
+}
+</script>
+{% endblock %}

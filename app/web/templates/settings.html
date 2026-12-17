@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% block title %}设置{% endblock %}
+
+{% block content %}
+<h1 class="text-xl font-semibold text-gray-900 mb-1">设置</h1>
+<p class="text-sm text-gray-500 mb-5">
+  AI 大模型与数据源配置。可添加多个模型条目作为冗余，按顺序依次尝试。
+</p>
+
+<div class="space-y-5">
+
+  <!-- ===== LLM 条目 ===== -->
+  <div class="card">
+    <div class="flex items-center justify-between mb-3">
+      <div class="section-title mb-0">AI 大模型</div>
+      <button class="btn-ghost btn-sm" type="button" onclick="toggleAdd()">+ 添加条目</button>
+    </div>
+    <p class="text-xs text-gray-400 mb-4">
+      按「顺序」从小到大依次尝试，任一成功即返回。全部失败才降级到内置经验规则 ——
+      报价不会因此算不出来。API Key 只存在本地数据库，界面只显示掩码。
+    </p>
+
+    {% if not providers %}
+    <div class="p-4 bg-amber-50 border border-amber-200 rounded text-sm text-amber-800 mb-4">
+      尚未配置任何模型条目。粘贴识别与 AI 兜底功能不可用（报价本身不受影响）。
+    </div>
+    {% endif %}
+
+    <div class="space-y-3">
+      {% for p, masked in providers %}
+      <div class="border border-gray-200 rounded-lg p-4">
+        <div class="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <div class="font-medium text-gray-900">
+              {{ p.name }}
+              {% if p.is_default %}<span class="chip-ok ml-1">默认</span>{% endif %}
+              {% if not p.is_active %}<span class="chip-gray ml-1">已停用</span>{% endif %}
+              <span class="chip-gray ml-1">顺序 {{ p.sort_order }}</span>
+            </div>
+            <div class="text-xs text-gray-500 mt-1">
+              {{ p.deployment }} · {{ p.endpoint[:52] }}{% if p.endpoint|length > 52 %}…{% endif %}
+            </div>
+            <div class="text-xs text-gray-400 mt-0.5">Key: {{ masked }}</div>
+            {% if p.last_test_ok is not none %}
+            <div class="text-xs mt-1 {{ 'text-green-600' if p.last_test_ok else 'text-red-600' }}">
+              {{ '✓' if p.last_test_ok else '✗' }} {{ p.last_test_msg }}
+              <span class="text-gray-400">({{ p.tested_at[:16].replace('T',' ') }})</span>
+            </div>
+            {% endif %}
+          </div>
+          <div class="flex gap-1.5 flex-wrap">
+            <button class="btn-ghost btn-sm" type="button"
+                    onclick="testProvider({{ p.id }}, this)">测试连通</button>
+            {% if not p.is_default %}
+            <form method="post" action="/settings/llm/{{ p.id }}/default" class="inline">
+              <button class="btn-ghost btn-sm" type="submit">设为默认</button>
+            </form>
+            {% endif %}
+            <button class="btn-ghost btn-sm" type="button"
+                    onclick="toggleEdit({{ p.id }})">编辑</button>
+            <form method="post" action="/settings/llm/{{ p.id }}/delete" class="inline"
+                  onsubmit="return confirm('删除条目「{{ p.name }}」？')">
+              <button class="btn-danger btn-sm" type="submit">删除</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- 编辑表单 -->
+        <form method="post" action="/settings/llm/{{ p.id }}/update" id="edit-{{ p.id }}"
+              class="hidden mt-4 pt-4 border-t border-gray-200">
+          <div class="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            <div>
+              <label class="label">名称</label>
+              <input class="input" name="name" value="{{ p.name }}">
+            </div>
+            <div class="lg:col-span-2">
+              <label class="label">端点</label>
+              <input class="input" name="endpoint" value="{{ p.endpoint }}">
+            </div>
+            <div>
+              <label class="label">部署名</label>
+              <input class="input" name="deployment" value="{{ p.deployment }}">
+            </div>
+            <div>
+              <label class="label">API 版本</label>
+              <input class="input" name="api_version" value="{{ p.api_version }}">
+            </div>
+            <div>
+              <label class="label">顺序</label>
+              <input class="input" type="number" name="sort_order" value="{{ p.sort_order }}">
+            </div>
+            <div class="lg:col-span-2">
+              <label class="label">新 API Key（留空则不修改）</label>
+              <input class="input" type="password" name="api_key" placeholder="留空保持原值"
+                     autocomplete="new-password">
+            </div>
+            <div>
+              <label class="label">启用</label>
+              <select class="input" name="is_active">
+                <option value="1" {% if p.is_active %}selected{% endif %}>启用</option>
+                <option value="0" {% if not p.is_active %}selected{% endif %}>停用</option>
+              </select>
+            </div>
+          </div>
+          <div class="flex gap-2 mt-3">
+            <button class="btn-primary btn-sm" type="submit">保存</button>
+            <button class="btn-ghost btn-sm" type="button"
+                    onclick="toggleEdit({{ p.id }})">取消</button>
+          </div>
+        </form>
+      </div>
+      {% endfor %}
+    </div>
+
+    <!-- 新增表单 -->
+    <form method="post" action="/settings/llm/add" id="add-form"
+          class="hidden mt-4 pt-4 border-t border-gray-200">
+      <div class="section-title">添加模型条目</div>
+      <div class="grid grid-cols-2 lg:grid-cols-3 gap-3">
+        <div>
+          <label class="label">名称</label>
+          <input class="input" name="name" required placeholder="例：Azure 备用">
+        </div>
+        <div class="lg:col-span-2">
+          <label class="label">端点</label>
+          <input class="input" name="endpoint" required
+                 placeholder="https://xxx.cognitiveservices.azure.com">
+        </div>
+        <div>
+          <label class="label">部署名</label>
+          <input class="input" name="deployment" required placeholder="gpt-5.2">
+        </div>
+        <div>
+          <label class="label">API 版本</label>
+          <input class="input" name="api_version" value="2024-12-01-preview">
+        </div>
+        <div>
+          <label class="label">顺序</label>
+          <input class="input" type="number" name="sort_order" value="{{ (providers|length) }}">
+        </div>
+        <div class="lg:col-span-3">
+          <label class="label">API Key</label>
+          <input class="input" type="password" name="api_key" autocomplete="new-password">
+        </div>
+      </div>
+      <div class="flex gap-2 mt-3">
+        <button class="btn-primary btn-sm" type="submit">添加</button>
+        <button class="btn-ghost btn-sm" type="button" onclick="toggleAdd()">取消</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ===== GitHub ===== -->
+  <div class="card">
+    <div class="section-title">反馈推送到 GitHub</div>
+    <p class="text-xs text-gray-400 mb-3">
+      当前状态：<span class="{{ 'text-green-600' if gh_ok else 'text-red-600' }}">{{ gh_msg }}</span>
+    </p>
+    <form method="post" action="/settings/github" class="flex gap-2 items-end">
+      <div class="flex-1">
+        <label class="label">仓库（owner/repo）</label>
+        <input class="input" name="github_repo" value="{{ gh_repo }}" placeholder="dqf514/chartering-estimator">
+      </div>
+      <button class="btn-primary" type="submit">保存</button>
+    </form>
+  </div>
+
+  <!-- ===== 数据源 ===== -->
+  <div class="card">
+    <div class="section-title">自动数据源</div>
+    <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead><tr>
+        <th class="th">数据</th><th class="th">来源</th><th class="th">状态</th>
+      </tr></thead>
+      <tbody>
+        <tr><td class="td">布伦特原油</td><td class="td">FRED</td>
+            <td class="td"><span class="chip-ok">✓ 免 key 可用</span></td></tr>
+        <tr><td class="td">BDI 干散货指数</td><td class="td">Hellenic Shipping News</td>
+            <td class="td"><span class="chip-ok">✓ 免 key 可用</span></td></tr>
+        <tr><td class="td">加油港 VLSFO</td><td class="td">Ship &amp; Bunker</td>
+            <td class="td"><span class="chip-warn">仅约 19 港免费</span></td></tr>
+        <tr><td class="td">各国假期</td><td class="td">Nager.Date</td>
+            <td class="td"><span class="chip-ok">✓ 免 key</span>
+                <span class="text-xs text-gray-400">中国不含调休</span></td></tr>
+        <tr><td class="td">港口海况</td><td class="td">Open-Meteo</td>
+            <td class="td"><span class="chip-ok">✓ 免 key</span></td></tr>
+        <tr><td class="td">船舶位置 (AIS)</td><td class="td">—</td>
+            <td class="td"><span class="chip-bad">✗ 无免费源</span>
+                <span class="text-xs text-gray-400">aisstream 已宣布关停</span></td></tr>
+        <tr><td class="td">港口拥堵/等泊</td><td class="td">—</td>
+            <td class="td"><span class="chip-bad">✗ 无免费源</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="text-xs text-gray-400 mt-3">
+      这些源的可用性是本机实测结果。「无免费源」的项在报价单里会标为参考价，
+      不会伪装成实测值。
+    </p>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function toggleAdd() { document.getElementById('add-form').classList.toggle('hidden'); }
+function toggleEdit(id) { document.getElementById('edit-' + id).classList.toggle('hidden'); }
+
+async function testProvider(id, btn) {
+  const orig = btn.textContent;
+  btn.textContent = '测试中…';
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/llm/' + id + '/test', {method: 'POST'});
+    const j = await r.json();
+    btn.textContent = orig;
+    btn.disabled = false;
+    alert(j.ok ? '✓ ' + j.msg : '✗ ' + j.msg);
+    if (j.ok || String(j.msg).includes('HTTP')) location.reload();
+  } catch (e) {
+    btn.textContent = orig;
+    btn.disabled = false;
+    alert('请求失败: ' + e);
+  }
+}
+</script>
+{% endblock %}

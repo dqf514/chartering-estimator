@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}航线{% endblock %}
+
+{% block content %}
+<div class="flex items-center justify-between mb-5">
+  <div>
+    <h1 class="text-xl font-semibold text-gray-900">航线管理</h1>
+    <p class="text-sm text-gray-500 mt-0.5">航线可复用 —— 新建后从现有航线复制一份再改最省事。</p>
+  </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+
+  <!-- 新建 -->
+  <div class="card">
+    <div class="section-title">新建航线</div>
+    <form method="post" action="/voyages/new">
+      <div class="mb-3">
+        <label class="label">航线名称</label>
+        <input class="input" name="name" required placeholder="例：曹妃甸-拉各斯 12月">
+      </div>
+      <div class="mb-3">
+        <label class="label">船舶</label>
+        <select class="input" name="vessel_id">
+          <option value="">（默认船）</option>
+          {% for vs in vessels %}
+          <option value="{{ vs.id }}">{{ vs.name }} · {{ "{:,.0f}".format(vs.dwt) }} DWT</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="mb-4">
+        <label class="label">起始港</label>
+        <input class="input" name="start_port" value="ST">
+      </div>
+      <button class="btn-primary w-full" type="submit">创建</button>
+    </form>
+  </div>
+
+  <!-- 列表 -->
+  <div class="lg:col-span-2 card">
+    <div class="section-title">全部航线（{{ voyages|length }}）</div>
+    {% if not voyages %}
+    <p class="text-sm text-gray-500">还没有航线。可以新建一条，或从主数据导入。</p>
+    {% else %}
+    <div class="overflow-x-auto">
+    <table class="w-full">
+      <thead><tr>
+        <th class="th">航线</th><th class="th">起始港</th><th class="th">更新时间</th><th class="th">操作</th>
+      </tr></thead>
+      <tbody>
+      {% for v in voyages %}
+      <tr>
+        <td class="td">
+          <a href="/?voyage_id={{ v.id }}" class="text-blue-600 hover:underline font-medium">
+            {{ v.name }}</a>
+        </td>
+        <td class="td text-gray-500">{{ v.start_port }}</td>
+        <td class="td text-gray-400 text-xs">{{ (v.updated_at or v.created_at)[:16].replace('T',' ') }}</td>
+        <td class="td">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <a href="/voyages/{{ v.id }}" class="btn-ghost btn-sm">编辑</a>
+            <form method="post" action="/voyages/{{ v.id }}/duplicate" class="inline flex items-center gap-1">
+              <input class="input text-xs py-1" style="width:110px" name="new_name"
+                     placeholder="副本名称">
+              <button class="btn-ghost btn-sm" type="submit">复制</button>
+            </form>
+            <form method="post" action="/voyages/{{ v.id }}/delete" class="inline"
+                  onsubmit="return confirm('删除航线「{{ v.name }}」？此操作不可撤销。')">
+              <button class="btn-danger btn-sm" type="submit">删除</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

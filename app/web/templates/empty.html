@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}开始使用{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto mt-16">
+  <div class="card text-center">
+    <h1 class="text-xl font-semibold text-gray-900 mb-2">还没有航线</h1>
+    <p class="text-sm text-gray-500 mb-6">
+      先建一条航线，填入货源与港口挂靠，就能出报价了。
+    </p>
+    <div class="flex gap-3 justify-center">
+      <a href="/voyages" class="btn-primary">去创建航线</a>
+      <a href="/master" class="btn-ghost">先维护主数据</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
