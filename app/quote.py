@@ -104,10 +104,15 @@ def run_quote(
     *,
     with_intel: bool = True,
     with_ai: bool = True,
+    db=None,
 ) -> tuple[VoyageResult, Quote, Intel]:
-    """一次完整报价。"""
+    """一次完整报价。
+
+    db：数据库会话，用于读取「设置」页配置的 LLM 条目。
+    不传则 AI 分析退回旧的 .env 单端点配置。
+    """
     fixes = fixes or QuirkFixes.all_off()
-    pin = pin or PricingInput()
+    pin = PricingInput() if pin is None else pin
 
     intel = collect_intel(v) if with_intel else Intel()
 
@@ -119,24 +124,49 @@ def run_quote(
         if applied:
             res = compute(v, fixes)   # 油价变了，重算
 
+    # 报价先算（纯数学，很快），这样 AI 分析能拿到真实的盈亏平衡价 ——
+    # 否则传给它的是 0，模型会把「成本参数没读入」当成异常报出来。
+    quote = compute_quote(res, pin, cargo_lines=v.cargo_lines)
+
     # AI 兜底判断
     if with_ai:
         ctx = {
             "bdi": _num_of(intel, "bdi"),
             "brent": _num_of(intel, "brent"),
+            # 天数/TCE 来自引擎结果，盈亏平衡价来自报价对象 ——
+            # 两者不在一起，得分别取，否则 AI 会收到一堆 0 并误报异常
+            "total_days": round(res.total_days, 1),
+            "tce": round(res.tce, 0),
+            "breakeven": round(quote.breakeven, 2),
+            "total_rt": round(res.total_rt, 0),
             "bunker_fetched": ", ".join(
                 f"{r.label}=${r.value}/mt"
                 for r in intel.results
                 if r.key.startswith("bunker_") and r.ok
             ),
         }
-        data, err = ai.analyze(v, res, ctx)
+        llm_session = db
+        owns_session = False
+        if llm_session is None:
+            try:
+                from . import db as database
+
+                llm_session = database.SessionLocal()
+                owns_session = True
+            except Exception:  # noqa: BLE001
+                llm_session = None
+
+        try:
+            data, err = ai.analyze(v, None, ctx, db=llm_session)
+        finally:
+            if owns_session and llm_session is not None:
+                llm_session.close()
+
         intel.ai_error = err
         if data:
             intel.ai_data = data
             intel.ai_notes = ai.notes_from_ai(data)
 
-    quote = compute_quote(res, pin, cargo_lines=v.cargo_lines)
     return res, quote, intel
 
 

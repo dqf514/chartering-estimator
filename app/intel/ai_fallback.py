@@ -26,6 +26,8 @@ SYSTEM_PROMPT = """你是干散货/干杂货租船市场的资深运价分析师
 1. 每一项判断必须给出 `reason`（简要理由）和 `confidence`（0~1 的置信度）。
 2. 不确定就调低 confidence，不要编造精确数字。
 3. 用中文回答，只输出 JSON，不要任何解释性文字或代码围栏。
+4. **reason 字段控制在 40 字以内**，不要展开论述 —— 输出过长会被截断。
+5. 只分析本航次真正有货量装卸的港口，纯加油/换班挂靠不必给装卸率。
 
 输出 JSON 结构：
 {
@@ -87,10 +89,17 @@ def analyze(
     v: Voyage,
     res_result: Optional[object] = None,
     context: Optional[dict] = None,
+    db=None,
 ) -> tuple[Optional[dict], str]:
-    """让 AI 做经验判断。返回 (结果dict, 错误)。"""
-    if not is_enabled():
-        return None, "LLM 未启用（未配置 Key 或设了 LLM_OFF=1），已降级为内置基准"
+    """让 AI 做经验判断。返回 (结果dict, 错误)。
+
+    db 参数：走「设置」页配置的 LLM 条目（支持多条目冗余）。
+    不传 db 时退回旧的 .env 单端点配置 —— 保持向后兼容。
+    """
+    import os
+
+    if os.environ.get("LLM_OFF", "").lower() in ("1", "true", "yes"):
+        return None, "已设 LLM_OFF=1，AI 功能关闭，降级为内置基准"
 
     ctx = dict(context or {})
     if res_result is not None:
@@ -98,13 +107,22 @@ def analyze(
         ctx.setdefault("tce", round(getattr(res_result, "tce", 0), 0))
         ctx.setdefault("breakeven", round(getattr(res_result, "breakeven", 0), 2))
 
-    content, err = chat_completion(
-        [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": _build_prompt(v, ctx)},
-        ],
-        max_tokens=2500,
-    )
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": _build_prompt(v, ctx)},
+    ]
+
+    if db is not None:
+        from ..llm_admin import chat_with_fallback
+
+        # 推理型模型会先输出大量 reasoning_content 再给正文，
+        # 预算给小了 JSON 会被截断（实测 2500 不够）。
+        content, err = chat_with_fallback(db, messages, max_tokens=16000)
+    else:
+        if not is_enabled():
+            return None, "LLM 未启用（未配置 Key 或设了 LLM_OFF=1），已降级为内置基准"
+        content, err = chat_completion(messages, max_tokens=16000)
+
     if err:
         return None, err
 

@@ -160,7 +160,7 @@ def parse_pasted(
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_msg},
         ],
-        max_tokens=1500,
+        max_tokens=4000,
     )
     if err:
         return None, err

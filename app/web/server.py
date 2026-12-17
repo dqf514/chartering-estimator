@@ -188,10 +188,16 @@ def index(request: Request, voyage_id: str = ""):
         pyd = repo.voyage_to_pydantic(target, db)
         fixes = repo.fixes_from(target)
 
-    res, quote, intel = run_quote(pyd, fixes, PricingInput(
-        target_margin_pct=target.target_margin_pct,
-        band_pct=target.band_pct,
-    ))
+    # AI 分析默认**不在页面加载时跑** —— 本地 35B 推理模型实测要 40~50 秒，
+    # 挂在首屏会让整个报价页卡住。改成点按钮按需触发（/api/ai-analyze）。
+    res, quote, intel = run_quote(
+        pyd, fixes,
+        PricingInput(
+            target_margin_pct=target.target_margin_pct,
+            band_pct=target.band_pct,
+        ),
+        with_ai=False,
+    )
 
     return templates.TemplateResponse(
         "quote.html",
@@ -268,6 +274,7 @@ def post_quote(
         pyd, fixes,
         PricingInput(target_margin_pct=target_margin, band_pct=band),
         with_intel=(with_intel == "1"),
+        with_ai=False,   # 同上：AI 分析走按需触发，不卡在表单提交里
     )
 
     with database.session_scope() as db:
@@ -703,6 +710,54 @@ def github_setting(request: Request, github_repo: str = Form("")):
         return RedirectResponse("/login", status_code=303)
     fbmod.set_setting("github_repo", github_repo.strip())
     return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/api/ai-analyze")
+async def api_ai_analyze(request: Request):
+    """按需跑一次 AI 经验分析。
+
+    本地推理模型慢（实测 40~50 秒），所以不放首屏，由用户点按钮触发。
+    """
+    u = _user(request)
+    if u is None:
+        return JSONResponse({"ok": False, "msg": "未登录"}, status_code=401)
+
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": "请求体非法"}, status_code=400)
+
+    voyage_id = body.get("voyage_id")
+
+    with database.session_scope() as db:
+        v = db.get(models.Voyage, voyage_id) if voyage_id else None
+        if v is None or (u and v.owner_id != u.id):
+            return JSONResponse({"ok": False, "msg": "航线不存在"}, status_code=404)
+
+        pyd = repo.voyage_to_pydantic(v, db)
+        fixes = repo.fixes_from(v)
+
+    res, _quote, intel = run_quote(
+        pyd, fixes, PricingInput(), with_intel=False, with_ai=True,
+    )
+
+    if intel.ai_error:
+        return {"ok": False, "msg": intel.ai_error}
+
+    return {
+        "ok": True,
+        "notes": [
+            {
+                "label": n.label,
+                "value": n.value,
+                "unit": n.unit,
+                "note": n.note,
+                "confidence": n.confidence,
+            }
+            for n in intel.ai_notes
+        ],
+        "risk_notes": (intel.ai_data or {}).get("overall_risk_notes") or [],
+    }
 
 
 # ------------------------------------------------------------ 粘贴识别

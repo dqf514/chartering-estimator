@@ -235,6 +235,23 @@
   <div id="parse-result" class="mt-4"></div>
 </div>
 
+<!-- ===== AI 经验分析 ===== -->
+<div class="card mt-5">
+  <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
+    <div class="section-title mb-0">AI 经验分析</div>
+    <div class="flex items-center gap-2">
+      <span id="ai-status" class="text-xs text-gray-400"></span>
+      <button class="btn-ghost btn-sm" type="button" onclick="runAi()" id="ai-btn">运行分析</button>
+    </div>
+  </div>
+  <p class="text-xs text-gray-400 mb-3">
+    让模型判断各港装卸率、船龄折价、市场运价区间与地缘风险。
+    <b>这些建议只列出来供你确认，不参与报价计算</b> —— 报价的可预测性不应被模型波动影响。
+    本地模型较慢，实测约 40~50 秒。
+  </p>
+  <div id="ai-result"></div>
+</div>
+
 <!-- ===== 自动取数 ===== -->
 <div class="card mt-5">
   <div class="section-title">
@@ -410,6 +427,71 @@ function renderParse(d) {
           + Math.round(d.confidence * 100) + '%</div>';
   }
   document.getElementById('parse-result').innerHTML = html;
+}
+
+async function runAi() {
+  const btn = document.getElementById('ai-btn');
+  const box = document.getElementById('ai-result');
+  const st = document.getElementById('ai-status');
+  btn.disabled = true;
+  btn.textContent = '分析中…';
+  st.textContent = '本地模型较慢，请稍候…';
+  box.innerHTML = '';
+
+  const t0 = Date.now();
+  const timer = setInterval(() => {
+    st.textContent = `分析中… ${Math.round((Date.now()-t0)/1000)}s`;
+  }, 1000);
+
+  try {
+    const r = await fetch('/api/ai-analyze', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({voyage_id: {{ current.id }}}),
+    });
+    const j = await r.json();
+    clearInterval(timer);
+    st.textContent = '';
+    btn.textContent = '重新分析';
+
+    if (!j.ok) {
+      box.innerHTML = '<div class="p-3 bg-amber-50 rounded text-sm text-amber-800">'
+                    + esc(j.msg || '分析失败') + '</div>';
+      return;
+    }
+    renderAi(j);
+  } catch (e) {
+    clearInterval(timer);
+    st.textContent = '';
+    btn.textContent = '运行分析';
+    box.innerHTML = '<div class="text-sm text-red-600">请求失败: ' + esc(String(e)) + '</div>';
+  }
+}
+
+function renderAi(j) {
+  const notes = j.notes || [];
+  let html = '<div class="overflow-x-auto"><table class="w-full"><thead><tr>'
+           + '<th class="th">项目</th><th class="th num">数值</th>'
+           + '<th class="th">理由</th></tr></thead><tbody>';
+  for (const n of notes) {
+    const conf = n.confidence != null ? Math.round(n.confidence * 100) : null;
+    html += '<tr>'
+      + '<td class="td">' + esc(n.label) + '</td>'
+      + '<td class="td num">' + esc(n.value) + ' <span class="text-gray-400">' + esc(n.unit||'') + '</span>'
+      + (conf != null ? '<div class="text-xs text-gray-400">置信 ' + conf + '%</div>' : '')
+      + '</td>'
+      + '<td class="td text-xs text-gray-500">' + esc(n.note || '') + '</td>'
+      + '</tr>';
+  }
+  html += '</tbody></table></div>';
+  if ((j.risk_notes || []).length) {
+    html += '<div class="mt-3 p-3 bg-amber-50 rounded text-sm text-amber-900">'
+          + j.risk_notes.map(esc).join('<br>') + '</div>';
+  }
+  html += '<p class="text-xs text-gray-400 mt-2">'
+        + '以上为模型推断，需人工核对后再采纳。'
+        + '装卸率请到「主数据 → 港口」页维护后才会影响计算。</p>';
+  document.getElementById('ai-result').innerHTML = html;
 }
 
 function clearParse() {
