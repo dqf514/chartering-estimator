@@ -82,6 +82,42 @@ app.add_middleware(
 templates = Jinja2Templates(directory=str(TEMPLATES))
 
 
+def numfmt(v, dp: int = 2) -> str:
+    """展示用的数字：默认最多 2 位小数并去掉尾随 0。
+
+    644000.0 → 644000；12.50 → 12.5。四舍五入到 2 位会改变数值时
+    （佣金率 0.025 会变成 0.03），逐位加到不失真为止 —— 输入框里
+    显示的就是要存回去的数，四舍五入一次就把经验值改坏了。
+    浮点噪声（0.025000000000000004）按容差判定，不会因此变长。
+
+    经纬度要更多位，用 numfmt(v, 6)。
+    """
+    if v is None or v == "":
+        return ""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if f != f or f in (float("inf"), float("-inf")):  # NaN / inf
+        return str(v)
+
+    def fmt(n: int) -> str:
+        return f"{f:.{n}f}".rstrip("0").rstrip(".")
+
+    tol = max(abs(f) * 1e-9, 1e-9)
+    for n in range(dp, 10):
+        s = fmt(n)
+        try:
+            if abs(float(s) - f) <= tol:
+                return s or "0"
+        except ValueError:
+            return str(v)
+    return fmt(9)
+
+
+templates.env.filters["numfmt"] = numfmt
+
+
 def _startup_logic() -> None:
     """建表 + 播种。首次启动时把 Excel 数据灌进 SQLite。"""
     database.init_db()

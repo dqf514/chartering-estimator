@@ -404,6 +404,26 @@ def test_per_day_equivalent():
     check("0 天 → 0（不崩不返无穷）", q0.per_day_equivalent() == 0.0)
 
 
+def test_numfmt():
+    """全站数字展示：2 位封顶、去尾随 0，但不能把经验值四舍五入掉。"""
+    print("\n[数字展示格式]")
+    from app.web.server import numfmt
+
+    check("整数不带 .0", numfmt(644000.0) == "644000", numfmt(644000.0))
+    check("12.5 不带多余 0", numfmt(12.5) == "12.5", numfmt(12.5))
+    check("12.0 收成整数", numfmt(12.0) == "12", numfmt(12.0))
+    check("超过 2 位截到 2 位", numfmt(1234567.891) == "1234567.89",
+          numfmt(1234567.891))
+    # 这条是安全阀：佣金率 0.025 若被显示成 0.03，用户一保存就把经验值改坏了
+    check("佣金率 0.025 不失真", numfmt(0.025) == "0.025", numfmt(0.025))
+    check("浮点噪声收敛", numfmt(0.025000000000000005) == "0.025",
+          numfmt(0.025000000000000005))
+    check("0.3 的噪声收敛", numfmt(0.1 + 0.2) == "0.3", numfmt(0.1 + 0.2))
+    check("经纬度可要 6 位", numfmt(39.9042, 6) == "39.9042", numfmt(39.9042, 6))
+    check("空值给空串", numfmt(None) == "" and numfmt("") == "")
+    check("非数字原样返回", numfmt("abc") == "abc")
+
+
 def main() -> int:
     print("=" * 70)
     print("反馈整改冒烟测试")
@@ -421,6 +441,7 @@ def main() -> int:
         test_template_markers()
         test_quote_export()
         test_per_day_equivalent()
+        test_numfmt()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

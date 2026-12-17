@@ -207,7 +207,7 @@
       <tr>
         <td class="td">{{ c.cargo or "—" }}</td>
         <td class="td num">{{ "{:,.0f}".format(c.rt) if c.rt else "—" }}</td>
-        <td class="td num">{{ c.freight }}</td>
+        <td class="td num">{{ c.freight|numfmt }}</td>
         <td class="td text-xs text-gray-500">
           {{ c.load_port or "—" }} → {{ c.disch_port or "—" }}
         </td>
@@ -430,7 +430,7 @@
         {% else %}<span class="chip-gray">· 基准</span>{% endif %}
       </td>
       <td class="td num">
-        {% if r.ok and r.value is not string and r.value is not mapping %}{{ r.value }}{% endif %}
+        {% if r.ok and r.value is not string and r.value is not mapping %}{{ r.value|numfmt if r.value is number else r.value }}{% endif %}
         <span class="text-gray-400">{{ r.unit }}</span>
       </td>
       <td class="td">
@@ -460,7 +460,7 @@
         {% elif s.provenance.value == 'fetched' %}<span class="chip-ok">① 实测抓取</span>
         {% else %}<span class="chip-warn">② 内置基准</span>{% endif %}
       </td>
-      <td class="td num">{{ s.value }} {{ s.unit }}</td>
+      <td class="td num">{{ s.value|numfmt if s.value is number else s.value }} {{ s.unit }}</td>
       <td class="td">
         <span class="text-gray-600">{{ s.source_name }}
           {% if s.confidence is not none %}

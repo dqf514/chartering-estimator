@@ -50,22 +50,22 @@
       <div class="grid grid-cols-2 md:grid-cols-3 gap-3 mt-3 text-sm">
         <label class="block"><span class="label">战争险附加费 ($)</span>
           <input type="number" step="any" class="input w-full ov-input" data-ov="ov_war_risk"
-                 value="{{ voyage.ov_war_risk if voyage.ov_war_risk is not none else '' }}" placeholder="模板值"></label>
+                 value="{{ voyage.ov_war_risk|numfmt if voyage.ov_war_risk is not none else '' }}" placeholder="模板值"></label>
         <label class="block"><span class="label">租金率 1 ($/天)</span>
           <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_rate_1"
-                 value="{{ voyage.ov_hire_rate_1 if voyage.ov_hire_rate_1 is not none else '' }}" placeholder="模板值"></label>
+                 value="{{ voyage.ov_hire_rate_1|numfmt if voyage.ov_hire_rate_1 is not none else '' }}" placeholder="模板值"></label>
         <label class="block"><span class="label">租金天数 1</span>
           <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_days_1"
-                 value="{{ voyage.ov_hire_days_1 if voyage.ov_hire_days_1 is not none else '' }}" placeholder="模板值"></label>
+                 value="{{ voyage.ov_hire_days_1|numfmt if voyage.ov_hire_days_1 is not none else '' }}" placeholder="模板值"></label>
         <label class="block"><span class="label">租金率 2 ($/天)</span>
           <input type="number" step="any" class="input w-full ov-input" data-ov="ov_hire_rate_2"
-                 value="{{ voyage.ov_hire_rate_2 if voyage.ov_hire_rate_2 is not none else '' }}" placeholder="模板值"></label>
+                 value="{{ voyage.ov_hire_rate_2|numfmt if voyage.ov_hire_rate_2 is not none else '' }}" placeholder="模板值"></label>
         <label class="block"><span class="label">燃油单价覆盖 ($/吨)</span>
           <input type="number" step="any" class="input w-full ov-input" data-ov="ov_fo_price"
-                 value="{{ voyage.ov_fo_price if voyage.ov_fo_price is not none else '' }}" placeholder="模板值"></label>
+                 value="{{ voyage.ov_fo_price|numfmt if voyage.ov_fo_price is not none else '' }}" placeholder="模板值"></label>
         <label class="block"><span class="label">柴油单价覆盖 ($/吨)</span>
           <input type="number" step="any" class="input w-full ov-input" data-ov="ov_do_price"
-                 value="{{ voyage.ov_do_price if voyage.ov_do_price is not none else '' }}" placeholder="模板值"></label>
+                 value="{{ voyage.ov_do_price|numfmt if voyage.ov_do_price is not none else '' }}" placeholder="模板值"></label>
       </div>
       <p class="text-xs text-gray-400 mt-2">只对当前航线生效，不改「主数据 → 使费与租金」模板。清空即恢复模板值。</p>
     </details>
@@ -182,8 +182,8 @@ function renderCargo() {
         style="width:110px" data-f="load_port" data-i="${i}" value="${r.load_port ?? ''}"></td>
       <td class="td p-1" data-label="卸港"><input class="input text-xs py-1" list="dl-ports"
         style="width:110px" data-f="disch_port" data-i="${i}" value="${r.disch_port ?? ''}"></td>
-      <td class="td p-1"><button type="button" class="btn-danger btn-sm w-full"
-        onclick="delCargo(${i})">删除此行</button></td>
+      <td class="td p-1"><button type="button" class="btn-bare" title="删除此行" aria-label="删除此行"
+        onclick="delCargo(${i})"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6 17.6 19a2 2 0 0 1-2 1.9H8.4a2 2 0 0 1-2-1.9L5.5 6"/><path d="M10 10.5v6M14 10.5v6"/></svg></button></td>
     </tr>`).join('');
 
   tb.querySelectorAll('input').forEach(el => {
@@ -228,12 +228,13 @@ function renderPorts() {
       ${numCell(r.port_da, '90px', 'port_da', i, '装卸费')}
       ${numCell(r.workg_override, '80px', 'workg_override', i, '作业天覆盖')}
       <td class="td p-1">
-        <div class="flex gap-1.5">
-          <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},-1)"
+        <div class="flex gap-1 items-center">
+          <button type="button" class="btn-bare" onclick="movePort(${i},-1)"
                   aria-label="上移此港口" title="上移"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
-          <button type="button" class="btn-ghost btn-sm" onclick="movePort(${i},1)"
+          <button type="button" class="btn-bare" onclick="movePort(${i},1)"
                   aria-label="下移此港口" title="下移"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-          <button type="button" class="btn-danger btn-sm flex-1" onclick="delPort(${i})">删除此行</button>
+          <button type="button" class="btn-bare" onclick="delPort(${i})"
+                  title="删除此行" aria-label="删除此行"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6 17.6 19a2 2 0 0 1-2 1.9H8.4a2 2 0 0 1-2-1.9L5.5 6"/><path d="M10 10.5v6M14 10.5v6"/></svg></button>
         </div>
       </td>
     </tr>`).join('');

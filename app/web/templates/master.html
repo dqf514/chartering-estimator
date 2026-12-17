@@ -78,10 +78,12 @@
     {% for r in data[tab] %}
     <tr class="{{ 'bg-gray-50 text-gray-400' if r.is_archived else '' }}">
       {% for f, label, typ in cols %}
+      {# 经纬度要 6 位，其余 2 位封顶且去尾随 0 —— 输入框显示的就是要存回去的数 #}
+      {% set prec = 6 if f in ('latitude', 'longitude') else 2 %}
       <td class="td p-1" data-label="{{ label }}">
         <input class="input text-xs py-1" type="{{ typ }}" step="any"
                data-row="{{ r.id }}" data-f="{{ f }}"
-               value="{{ r[f] if r[f] is not none else '' }}"
+               value="{{ '' if r[f] is none else (r[f]|numfmt(prec)) }}"
                {% if r.is_archived %}disabled{% endif %}>
       </td>
       {% endfor %}
@@ -94,8 +96,8 @@
         {% if not r.is_archived %}
         <button class="btn-primary btn-sm flex-1" type="button"
                 onclick="saveInline('{{ tab }}',{{ r.id }},this)">保存</button>
-        <button class="btn-danger btn-sm" type="button"
-                onclick="confirmArchive('{{ tab }}',{{ r.id }})">归档</button>
+        <button class="btn-bare" type="button" title="归档" aria-label="归档{{ r.name }}"
+                onclick="confirmArchive('{{ tab }}',{{ r.id }})"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></svg></button>
         {% else %}
         <form method="post" action="/master/{{ tab }}/{{ r.id }}/restore" class="inline">
           <button class="btn-ghost btn-sm" type="submit">恢复</button>
@@ -141,7 +143,7 @@
       ] %}
       <div>
         <label class="label">{{ label }}</label>
-        <input class="input" type="number" step="any" data-navi="{{ field }}" value="{{ tpl[field] }}">
+        <input class="input" type="number" step="any" data-navi="{{ field }}" value="{{ tpl[field]|numfmt }}">
       </div>
       {% endfor %}
     </div>
@@ -159,7 +161,7 @@
         ] %}
         <div>
           <label class="label">{{ label }}</label>
-          <input class="input" type="number" step="any" data-navi="{{ field }}" value="{{ tpl[field] }}">
+          <input class="input" type="number" step="any" data-navi="{{ field }}" value="{{ tpl[field]|numfmt }}">
         </div>
         {% endfor %}
       </div>
@@ -171,11 +173,11 @@
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label class="label">FO (美元/吨)</label>
-          <input class="input" type="number" step="any" data-navi="fo_price" value="{{ tpl.fo_price }}">
+          <input class="input" type="number" step="any" data-navi="fo_price" value="{{ tpl.fo_price|numfmt }}">
         </div>
         <div>
           <label class="label">DO (美元/吨)</label>
-          <input class="input" type="number" step="any" data-navi="do_price" value="{{ tpl.do_price }}">
+          <input class="input" type="number" step="any" data-navi="do_price" value="{{ tpl.do_price|numfmt }}">
         </div>
       </div>
       <p class="text-xs text-gray-400 mt-2">抓到实测油价时优先用实测值，这里只是兜底默认。</p>
