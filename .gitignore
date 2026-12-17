@@ -38,3 +38,8 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Impeccable 运行时状态（PRODUCT.md / config.json 等要提交，这些不提交）
+.impeccable/live/roots.json
+.impeccable/live/sessions/
+.impeccable/critique/
