@@ -397,8 +397,21 @@ _OV_FIELDS = (
 )
 
 
-def _apply_voyage_payload(db, v: models.Voyage, data: dict, *, register_master: bool = True) -> None:
+class VoyageConflict(Exception):
+    """这条航线在我打开之后被别处改过。"""
+
+
+def _apply_voyage_payload(db, v: models.Voyage, data: dict, *,
+                          register_master: bool = True,
+                          expect_rev: Optional[int] = None) -> int:
     """把前端提交的编辑载荷写进航线。原地改 ORM 对象，由调用方提交事务。
+
+    返回新的版本号。
+
+    expect_rev 不为空时做乐观锁：库里版本对不上就抛 VoyageConflict，
+    **一个字节都不写**。工作台自动保存是「用本页快照整表覆盖」，
+    没有这道锁，两个标签页会互相静默回滚 —— A 页改完存回去，
+    别处刚改的航距就被打回原值，而且不报任何错。
 
     register_master=False 用于自动保存：ensure_master_rows 会把输入框里
     **还没打完的名字**原样登记成新的主数据行。主数据是全员共享的，打「新加坡」
@@ -418,6 +431,18 @@ def _apply_voyage_payload(db, v: models.Voyage, data: dict, *, register_master: 
             v.vessel_id = int(sel) if sel else None
         except (TypeError, ValueError):
             pass
+
+    # 乐观锁：先比对版本，对不上就一个字节都不写
+    if expect_rev is not None:
+        try:
+            want = int(expect_rev)
+        except (TypeError, ValueError):
+            want = None
+        if want is not None and (v.rev or 0) != want:
+            raise VoyageConflict(
+                f"这条航线在别处被改过（页面 rev={want}，库里 rev={v.rev or 0}）。"
+                f"为避免覆盖掉那边的修改，本次未保存。"
+            )
 
     cargo_lines = data.get("cargo_lines") or []
     port_calls = data.get("port_calls") or []
@@ -463,6 +488,9 @@ def _apply_voyage_payload(db, v: models.Voyage, data: dict, *, register_master: 
     # 直接丢掉，全部变回 None，而且不报错。
     db.flush()
     db.expire_all()
+    v.rev = (v.rev or 0) + 1
+    db.flush()
+    return v.rev
 
 
 def _raw_port_inputs(v_orm) -> list[dict]:
@@ -521,8 +549,8 @@ def _edit_rows(v_orm) -> dict:
     }
 
 
-def _extra_warnings(pyd, res, voyage_orm) -> list[str]:
-    """报价之外还要补的告警：舱容超限、主数据缺口。
+def _extra_warnings(pyd, res, voyage_orm, fixes=None) -> list[str]:
+    """报价之外还要补的告警：舱容超限、主数据缺口、口径提醒。
 
     首屏、整页重算、导出、自动重算四个渲染点**必须调同一个**。
     少调一处的话，那条告警就只在部分页面出现 —— 而缺告警的那一处
@@ -535,6 +563,13 @@ def _extra_warnings(pyd, res, voyage_orm) -> list[str]:
         out.append(
             f"有 {dropped} 个挂靠港未计入航次：原始模型表的排程区只有 11 行，"
             f"第 12 个起引擎不认。要减港，或拆成两条航线。"
+        )
+    # 口径提醒也进 warnings —— 以前它只画在模板里，导出与打印都带不上，
+    # 客户拿到未修正口径的价却看不到任何说明
+    if fixes is not None and (not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim):
+        out.append(
+            "当前为原始模型表口径：PORT D/A 与 CARGO CLAIM 各重复计入一次，"
+            "使成本虚高、TCE 被低估 3~11%。"
         )
     return out
 
@@ -578,7 +613,7 @@ def _recalc(pyd, fixes, voyage_orm, margin, band):
         pyd, fixes, PricingInput(target_margin_pct=margin, band_pct=band),
         with_intel=False, with_ai=False,
     )
-    quote.warnings.extend(_extra_warnings(pyd, res, voyage_orm))
+    quote.warnings.extend(_extra_warnings(pyd, res, voyage_orm, fixes))
     return res, quote, intel, rate_sensitivity(pyd, fixes)
 
 
@@ -636,7 +671,7 @@ def index(request: Request, voyage_id: str = ""):
     )
 
     # 反馈 #10：舱容与主数据缺口显式化；装卸率敏感性随页给出
-    quote.warnings.extend(_extra_warnings(pyd, res, target))
+    quote.warnings.extend(_extra_warnings(pyd, res, target, fixes))
     sensitivity = rate_sensitivity(pyd, fixes)
 
     return templates.TemplateResponse(
@@ -814,7 +849,7 @@ def post_quote(
         with_ai=False,   # 同上：AI 分析走按需触发，不卡在表单提交里
     )
 
-    quote.warnings.extend(_extra_warnings(pyd, res, target))
+    quote.warnings.extend(_extra_warnings(pyd, res, target, fixes))
     sensitivity = rate_sensitivity(pyd, fixes)
 
     quote_no = quote_no.strip()
@@ -894,13 +929,18 @@ def quote_export(
     band: Optional[float] = None,
     fo_price: Optional[float] = None,
     do_price: Optional[float] = None,
+    drop_first_leg: Optional[int] = None,
+    dedupe_port_da: Optional[int] = None,
+    dedupe_cargo_claim: Optional[int] = None,
+    use_curve: Optional[int] = None,
 ):
     """反馈 #11：报价单导出 CSV（Excel 可直接打开，带 BOM 防中文乱码）。
 
-    利润率/波段/油价由页面上的输入框带过来。以前这里只读库里存的默认值，
-    于是出现「屏幕上一个价、客户收到另一个价」：把利润率调到 15 重算完再导出，
-    发出去的是按 8% 算的表，而且没有任何提示。
-    没带参数时（无 JS、或直接敲 URL）才退回航线默认值。
+    利润率/波段/油价/口径开关都由页面上的输入框带过来。
+    以前这里只读库里存的值，于是出现「屏幕上一个价、客户收到另一个价」：
+    勾了「去重 PORT D/A」屏幕 58.92，导出 59.74，5 万吨计费吨差 4.1 万美元，
+    而 CSV 里一个字都没提两者口径不同。
+    没带的参数（无 JS、或直接敲 URL）才退回航线默认值。
     """
     u = _user(request)
     if u is None:
@@ -912,9 +952,20 @@ def quote_export(
             return RedirectResponse("/", status_code=303)
         v = next((x for x in vs if x.id == voyage_id), vs[0])
         pyd = repo.voyage_to_pydantic(v, db)
-        fixes = repo.fixes_from(v)
+        saved = repo.fixes_from(v)
         margin = target_margin if target_margin is not None else v.target_margin_pct
         band_pct = band if band is not None else v.band_pct
+
+    # 口径开关：带了就按带的算，没带才回落库里存的
+    def _flag(raw, fallback):
+        return fallback if raw is None else raw == 1
+
+    fixes = QuirkFixes(
+        drop_first_leg_days=_flag(drop_first_leg, saved.drop_first_leg_days),
+        dedupe_port_da=_flag(dedupe_port_da, saved.dedupe_port_da),
+        dedupe_cargo_claim=_flag(dedupe_cargo_claim, saved.dedupe_cargo_claim),
+        use_consumption_curve=_flag(use_curve, saved.use_consumption_curve),
+    )
 
     # 反馈 #10.6：FO/DO 分开覆盖，留空 = 不覆盖
     if fo_price and fo_price > 0:
@@ -929,7 +980,7 @@ def quote_export(
         pyd, fixes, PricingInput(target_margin_pct=margin, band_pct=band_pct),
         with_intel=False, with_ai=False,
     )
-    quote.warnings.extend(_extra_warnings(pyd, res, v))
+    quote.warnings.extend(_extra_warnings(pyd, res, v, fixes))
 
     import csv
     import io
@@ -1145,7 +1196,15 @@ async def api_voyage_live(request: Request, vid: int):
             # 当成结果交给打补丁的代码
             return JSONResponse({"ok": False, "msg": "航线不存在"}, status_code=404)
         # 自动保存不登记主数据（详见 _apply_voyage_payload）
-        _apply_voyage_payload(db, v, data, register_master=False)
+        try:
+            new_rev = _apply_voyage_payload(
+                db, v, data, register_master=False,
+                expect_rev=data.get("rev"),
+            )
+        except VoyageConflict as e:
+            # 明确告诉用户「别处改过、我没覆盖」，而不是拿本页快照盖掉那边
+            return JSONResponse({"ok": False, "conflict": True, "msg": str(e)},
+                                status_code=409)
 
         # persist 才落地利润率/波段/口径开关 —— 与 post_quote 同一套语义
         if params.get("persist"):
@@ -1206,6 +1265,7 @@ async def api_voyage_live(request: Request, vid: int):
     return {
         "ok": True,
         "seq": seq,
+        "rev": new_rev,
         "saved_at": datetime.now().strftime("%H:%M:%S"),
         "name": v.name,
         # 换了船，顶栏那行船名要跟着变 —— 否则数字变了船名没变，看着像出错

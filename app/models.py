@@ -214,6 +214,9 @@ class Voyage(Base):
 
     created_at: Mapped[str] = mapped_column(String(32), default=_now)
     updated_at: Mapped[str] = mapped_column(String(32), default=_now)
+    # 乐观锁版本号，每次保存航线递增。自动保存靠它判断
+    # 「这条航线是不是在我打开之后被别处改过」。
+    rev: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     owner: Mapped["User"] = relationship(back_populates="voyages")
     vessel: Mapped[Optional["Vessel"]] = relationship()

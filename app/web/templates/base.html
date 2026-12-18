@@ -187,9 +187,13 @@
 </style>
 </head>
 {# 画布压深一档，白色面板才读得出是「窗口」而不是网页色块。
-   data-voyage-id 给工作台的自动保存用（静态 JS 里不放模板语法） #}
+   data-voyage-id / data-voyage-rev 给工作台的自动保存用
+   （静态 JS 里不放模板语法）；rev 是乐观锁版本号 #}
 <body class="bg-gray-100 text-gray-800"
-      {% if current is defined and current %}data-voyage-id="{{ current.id }}"{% endif %}>
+      {% if current is defined and current %}
+      data-voyage-id="{{ current.id }}"
+      data-voyage-rev="{{ current.rev or 0 }}"
+      {% endif %}>
 
 {% if user %}
 <div id="app-shell" class="flex h-screen overflow-hidden">
@@ -616,6 +620,17 @@ function openAccountModal() {
   openModal('我的', grid, footer);
 }
 {% endif %}
+
+/* ============ 删除确认 ============
+   以前写成 onsubmit="return confirm('删除航线「…航线名…」？')"：
+   名字里带单引号（O'Brien 12月）时那段 JS 编译不过，浏览器直接忽略整个
+   onsubmit —— 于是没有确认就删了。改成读 data-confirm 属性，
+   名字走 HTML 转义，带什么字符都不会把确认框弄没。 */
+document.addEventListener('submit', e => {
+  const f = e.target.closest('form[data-confirm]');
+  if (!f) return;
+  if (!window.confirm(f.dataset.confirm)) e.preventDefault();
+}, true);
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c =>

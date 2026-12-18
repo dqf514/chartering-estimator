@@ -136,6 +136,7 @@ def voyage_to_pydantic(v: models.Voyage, db: Optional[Session] = None) -> Voyage
     # 保持航线行原样，用户填了值随时可覆盖）。
     if db is not None:
         cargo_lines = _backfill_rt(cargo_lines, db)
+        cargo_lines = _backfill_freight_comm(cargo_lines, db)
         port_calls = _backfill_ports(port_calls, cargo_lines, db)
 
     voyage = Voyage(
@@ -176,6 +177,38 @@ def _backfill_rt(cargo_lines: list[CargoLine], db: Session) -> list[CargoLine]:
         if cl.rt <= 0 and cl.mt > 0:
             f = factors.get(cl.cargo.strip().lower(), 1.0)
             cl.rt = cl.mt * f
+    return cargo_lines
+
+
+def _backfill_freight_comm(cargo_lines: list[CargoLine], db: Session) -> list[CargoLine]:
+    """运价/佣金留空 → 货种主数据的常用值。
+
+    界面两处文案都写着「运价/佣金留空 → 选货种时带出主数据默认值」，
+    但代码里只有计费吨做了兜底。后果不是「没带出默认值」这么简单：
+    运价留空就是按 0 算收入，直接弹红色告警「按明细运价计算当前为亏损
+    272 万美元，此航次按现有运价不可接」—— 一条假警报，而且是在告诉
+    用户别接这单货。
+
+    与 _backfill_rt 一样：只改内存对象，不回写库。留空就是留空，
+    存回库里会丢掉了「这里该自动取默认值」这个意图。
+    """
+    if not cargo_lines:
+        return cargo_lines
+    defaults: dict[str, tuple[float, float]] = {}
+    try:
+        for ct in db.scalars(select(models.CargoType)):
+            if ct.name:
+                defaults[ct.name.strip().lower()] = (
+                    float(ct.default_freight or 0), float(ct.default_comm or 0),
+                )
+    except Exception:  # noqa: BLE001
+        return cargo_lines
+    for cl in cargo_lines:
+        f, c = defaults.get(cl.cargo.strip().lower(), (0.0, 0.0))
+        if cl.freight <= 0 and f > 0:
+            cl.freight = f
+        if cl.comm <= 0 and c > 0:
+            cl.comm = c
     return cargo_lines
 
 

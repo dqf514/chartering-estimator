@@ -71,8 +71,8 @@
               <button class="btn-ghost btn-sm" type="submit">复制</button>
             </form>
             <form method="post" action="/voyages/{{ v.id }}/delete" class="inline"
-                  onsubmit="return confirm('删除航线「{{ v.name }}」？此操作不可撤销（已生成的报价历史会保留）。')">
-              <button class="btn-bare" type="submit" title="删除航线" aria-label="删除航线">
+                  data-confirm="删除航线「{{ v.name }}」？此操作不可撤销（已生成的报价历史会保留）。">
+              <button class="btn-bare" type="submit" title="删除航线" aria-label="删除航线 {{ v.name }}">
                 <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6 17.6 19a2 2 0 0 1-2 1.9H8.4a2 2 0 0 1-2-1.9L5.5 6"/><path d="M10 10.5v6M14 10.5v6"/></svg>
               </button>
             </form>

@@ -215,28 +215,28 @@
           </td>
           <td class="td p-1" data-label="实际吨">
             <input type="number" step="any" class="input text-xs py-1" style="width:80px"
-                   data-f="mt" value="{{ c.mt or '' }}">
+                   data-f="mt" value="{{ (c.mt|numfmt) if c.mt else '' }}">
           </td>
           <td class="td p-1" data-label="计费吨">
             <input type="number" step="any" class="input text-xs py-1" style="width:80px"
-                   data-f="rt" value="{{ c.rt or '' }}"
+                   data-f="rt" value="{{ (c.rt|numfmt) if c.rt else '' }}"
                    placeholder="{{ '%.0f'|format(eff.rt) if eff and eff.rt else '' }}">
           </td>
           <td class="td p-1" data-label="运价">
             <input type="number" step="any" class="input text-xs py-1" style="width:70px"
-                   data-f="freight" value="{{ c.freight or '' }}">
+                   data-f="freight" value="{{ (c.freight|numfmt) if c.freight else '' }}">
           </td>
           <td class="td p-1" data-label="Lin.in">
             <input type="number" step="any" class="input text-xs py-1" style="width:60px"
-                   data-f="liner_in" value="{{ c.liner_in or '' }}">
+                   data-f="liner_in" value="{{ (c.liner_in|numfmt) if c.liner_in else '' }}">
           </td>
           <td class="td p-1" data-label="Lin.out">
             <input type="number" step="any" class="input text-xs py-1" style="width:60px"
-                   data-f="liner_out" value="{{ c.liner_out or '' }}">
+                   data-f="liner_out" value="{{ (c.liner_out|numfmt) if c.liner_out else '' }}">
           </td>
           <td class="td p-1" data-label="佣金">
             <input type="number" step="any" class="input text-xs py-1" style="width:70px"
-                   data-f="comm" value="{{ c.comm or '' }}">
+                   data-f="comm" value="{{ (c.comm|numfmt) if c.comm else '' }}">
           </td>
           <td class="td p-1" data-label="装港">
             <input class="input text-xs py-1" list="dl-ports" style="width:110px"
@@ -274,8 +274,8 @@
         <th class="th num">航距(nm)</th><th class="th num">装卸率</th>
         <th class="th num">等泊天</th><th class="th num">装卸费</th>
         <th class="th num">作业天覆盖</th>
-        <th class="th num bg-gray-100">海运天</th><th class="th num bg-gray-100">作业天</th>
-        <th class="th num bg-gray-100">等泊天</th><th class="th"></th>
+        <th class="th num bg-gray-100" title="引擎算出的生效值">生效海运</th><th class="th num bg-gray-100" title="引擎算出的生效值">生效作业</th>
+        <th class="th num bg-gray-100" title="引擎算出的生效值">生效等泊</th><th class="th"></th>
       </tr></thead>
       <tbody id="port-body">
       {% for pc in edit_rows.ports %}
@@ -295,21 +295,21 @@
           </td>
           <td class="td p-1" data-label="航距(nm)">
             <input type="number" step="any" class="input text-xs py-1" style="width:72px"
-                   data-f="distance_nm" value="{{ pc.distance_nm or '' }}">
+                   data-f="distance_nm" value="{{ (pc.distance_nm|numfmt) if pc.distance_nm else '' }}">
           </td>
           <td class="td p-1" data-label="装卸率">
             <input type="number" step="any" class="input text-xs py-1" style="width:84px"
-                   data-f="ld_rate" value="{{ pc.ld_rate or '' }}"
+                   data-f="ld_rate" value="{{ (pc.ld_rate|numfmt) if pc.ld_rate else '' }}"
                    placeholder="{{ (eff.ld_rate|numfmt) if eff and eff.ld_rate else '' }}">
           </td>
           <td class="td p-1" data-label="等泊天">
             <input type="number" step="any" class="input text-xs py-1" style="width:72px"
-                   data-f="waiting" value="{{ pc.waiting or '' }}"
+                   data-f="waiting" value="{{ (pc.waiting|numfmt) if pc.waiting else '' }}"
                    placeholder="{{ (eff.waiting|numfmt) if eff and eff.waiting else '' }}">
           </td>
           <td class="td p-1" data-label="装卸费">
             <input type="number" step="any" class="input text-xs py-1" style="width:90px"
-                   data-f="port_da" value="{{ pc.port_da or '' }}"
+                   data-f="port_da" value="{{ (pc.port_da|numfmt) if pc.port_da else '' }}"
                    placeholder="{{ (eff.port_da|numfmt) if eff and eff.port_da else '' }}">
           </td>
           <td class="td p-1" data-label="作业天覆盖">
@@ -345,7 +345,55 @@
 </datalist>
 <datalist id="dl-cargo">
   {% for ct in cargos %}<option value="{{ ct.name }}"></option>{% endfor %}
-</datalist><!-- ===== ④ 底部：结果区 =====
+</datalist>
+
+{# 空行的样板。就放在表头后面 —— 加列时得同时改这两处，
+   放在一起才不会漏。空航线时 tbody 一行都没有，没有它「+ 添加一行」就是死路。 #}
+<template id="tpl-cargo">
+  <tr>
+    <td class="td p-1" data-label="货种"><input class="input text-xs py-1" list="dl-cargo" style="width:110px" data-f="cargo" value=""></td>
+    <td class="td p-1" data-label="实际吨"><input type="number" step="any" class="input text-xs py-1" style="width:80px" data-f="mt" value=""></td>
+    <td class="td p-1" data-label="计费吨"><input type="number" step="any" class="input text-xs py-1" style="width:80px" data-f="rt" value=""></td>
+    <td class="td p-1" data-label="运价"><input type="number" step="any" class="input text-xs py-1" style="width:70px" data-f="freight" value=""></td>
+    <td class="td p-1" data-label="Lin.in"><input type="number" step="any" class="input text-xs py-1" style="width:60px" data-f="liner_in" value=""></td>
+    <td class="td p-1" data-label="Lin.out"><input type="number" step="any" class="input text-xs py-1" style="width:60px" data-f="liner_out" value=""></td>
+    <td class="td p-1" data-label="佣金"><input type="number" step="any" class="input text-xs py-1" style="width:70px" data-f="comm" value=""></td>
+    <td class="td p-1" data-label="装港"><input class="input text-xs py-1" list="dl-ports" style="width:110px" data-f="load_port" value=""></td>
+    <td class="td p-1" data-label="卸港"><input class="input text-xs py-1" list="dl-ports" style="width:110px" data-f="disch_port" value=""></td>
+    <td class="td p-1">
+      <button type="button" class="btn-bare" title="删除此行" aria-label="删除此行"
+              onclick="delCargo(this)"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6 17.6 19a2 2 0 0 1-2 1.9H8.4a2 2 0 0 1-2-1.9L5.5 6"/><path d="M10 11v6M14 11v6"/></svg></button>
+    </td>
+  </tr>
+</template>
+
+<template id="tpl-port">
+  <tr>
+    <td class="td p-1" data-label="港口"><input class="input text-xs py-1" list="dl-ports" style="width:120px" data-f="name" value=""></td>
+    <td class="td p-1" data-label="类型">
+      <select class="input text-xs py-1" style="width:88px" data-f="kind">
+        <option value=""></option><option value="LDG">LDG</option>
+        <option value="BB">BB</option><option value="DISCHG">DISCHG</option>
+      </select>
+    </td>
+    <td class="td p-1" data-label="航距(nm)"><input type="number" step="any" class="input text-xs py-1" style="width:72px" data-f="distance_nm" value=""></td>
+    <td class="td p-1" data-label="装卸率"><input type="number" step="any" class="input text-xs py-1" style="width:84px" data-f="ld_rate" value=""></td>
+    <td class="td p-1" data-label="等泊天"><input type="number" step="any" class="input text-xs py-1" style="width:72px" data-f="waiting" value=""></td>
+    <td class="td p-1" data-label="装卸费"><input type="number" step="any" class="input text-xs py-1" style="width:90px" data-f="port_da" value=""></td>
+    <td class="td p-1" data-label="作业天覆盖"><input type="number" step="any" class="input text-xs py-1" style="width:80px" data-f="workg_override" value=""></td>
+    <input type="hidden" data-f="draft_correction" value="0.5">
+    <td class="td num c-sea">—</td>
+    <td class="td num c-work">—</td>
+    <td class="td num c-wait">—</td>
+    <td class="td p-1">
+      <div class="flex gap-1 items-center">
+        <button type="button" class="btn-bare" onclick="movePort(this,-1)" aria-label="上移此港口" title="上移"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+        <button type="button" class="btn-bare" onclick="movePort(this,1)" aria-label="下移此港口" title="下移"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        <button type="button" class="btn-bare" onclick="delPort(this)" title="删除此行" aria-label="删除此行"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6 17.6 19a2 2 0 0 1-2 1.9H8.4a2 2 0 0 1-2-1.9L5.5 6"/><path d="M10 11v6M14 11v6"/></svg></button>
+      </div>
+    </td>
+  </tr>
+</template><!-- ===== ④ 底部：结果区 =====
      渲染在 _wb_results.html —— 首屏与自动重算共用同一份，
      数字格式化只有 Jinja 一套，不存在「两边各写一遍」的漂移。 -->
 <div id="wb-results">
@@ -353,10 +401,12 @@
 </div>
 
 <!-- 算出列片段：输入框与算出列同在一行，整表重建会打断光标，
-     所以只给算出的格子，由 JS 按行号拷过去 -->
-<div id="wb-legs" hidden>
+     所以只给算出的格子，由 JS 按行号拷过去。
+     必须包在 <table><tbody> 里 —— <tr> 塞进 div 会被 HTML 解析器整段丢弃，
+     那样这里永远是 0 行，JS 拷不到东西，算出列就永远停在首屏值。 -->
+<table hidden aria-hidden="true"><tbody id="wb-legs">
   {% include "_wb_legs.html" %}
-</div>
+</tbody></table>
 
 {% if history %}
 <div class="card mt-4">
@@ -512,7 +562,7 @@
 {% block scripts %}
 <script>
 /* 导出必须按当前输入框的参数走。以前只带 voyage_id，服务端读的是库里存的
-   利润率 —— 把利润率调到 15 重算完再导出，发出去的是按 8% 算的表。 */
+   利润率与口径开关 —— 勾了去重屏幕 58.92、导出 59.74，客户却看不到差别。 */
 function syncExportLink() {
   const a = document.getElementById('export-link');
   if (!a) return;
@@ -521,6 +571,11 @@ function syncExportLink() {
   for (const name of ['target_margin', 'band', 'fo_price', 'do_price']) {
     const el = form.querySelector(`[name="${name}"]`);
     if (el && el.value !== '') p.set(name, el.value);
+  }
+  // 四个口径开关也要带，否则导出按库里存的算，和屏幕不是一个价
+  for (const name of ['drop_first_leg', 'dedupe_port_da', 'dedupe_cargo_claim', 'use_curve']) {
+    const el = form.querySelector(`[name="${name}"]`);
+    if (el) p.set(name, el.checked ? 1 : 0);
   }
   a.href = '/quote/export?' + p.toString();
 }
@@ -612,10 +667,34 @@ function syncExportLink() {
      自动重算换完告警内容后由 workbench.js 调这个。 */
   function applyAlerts() {
     count();
-    if (sessionStorage.getItem(K_SEEN) === fingerprint()) hide();
-    else show();
+    paintBadge();
+    const seen = sessionStorage.getItem(K_SEEN);
+    if (seen === null) {
+      // 首次进页面**不自动弹出**。浮窗压住的是港口表右侧的算出列和操作
+      // 按钮 —— 实测它拦掉了对「+ 添加一行」的点击。首屏先给一个带颜色的
+      // 徽标，点开才展开；真正的告警内容一个字都不少。
+      hide();
+    } else if (seen === fingerprint()) {
+      hide();
+    } else {
+      // 告警变了才主动弹：新出现的亏损提示必须看得见
+      show();
+    }
   }
   window.applyAlerts = applyAlerts;
+
+  /* 徽标跟着最高严重级别走 —— 有亏损就是红的，不能一律灰扑扑 */
+  function paintBadge() {
+    const n = body.children.length;
+    const red = [...body.children].some(e => e.className.includes('border-red-400'));
+    const amber = !red && [...body.children].some(e => e.className.includes('border-amber-400'));
+    badge.classList.toggle('bg-red-50', red);
+    badge.classList.toggle('border-red-400', red);
+    badge.classList.toggle('text-red-800', red);
+    badge.classList.toggle('bg-amber-50', amber);
+    badge.classList.toggle('border-amber-400', amber);
+    badge.classList.toggle('text-amber-900', amber);
+  }
 
   applyAlerts();
 

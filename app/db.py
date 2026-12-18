@@ -77,6 +77,10 @@ SCHEMA_UPDATES: dict[str, dict[str, str]] = {
         "ov_hire_rate_2": "FLOAT",
         "ov_fo_price": "FLOAT",
         "ov_do_price": "FLOAT",
+        # 乐观锁版本号。工作台自动保存是「用本页快照整表覆盖」，
+        # 没有版本号的两个标签页会互相静默回滚 —— A 页改完存回去，
+        # 别处刚改的航距就被打回原值，而且不报任何错。
+        "rev": "INTEGER DEFAULT 0",
     },
     "ports": {
         "is_archived": "BOOLEAN DEFAULT 0",

@@ -22,9 +22,5 @@
   }[sev] %}
   <div class="p-2 {{ box }} border-l-4 rounded-sm text-xs flex gap-1.5 items-start">{{ icon|safe }}<span>{{ w }}</span></div>
 {% endfor %}
-{% if not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim %}
-<div class="p-2 bg-amber-50 border-l-4 border-amber-400 rounded-sm text-xs text-amber-900">
-  当前为 <b>原始模型表口径</b>：PORT D/A 与 CARGO CLAIM 各重复计入一次，
-  使成本虚高、TCE 被低估 3~11%。在上方勾选修正开关可看修正后数值。
-</div>
-{% endif %}
+{# 口径提醒不在这里画 —— 它已经进了 quote.warnings（_extra_warnings），
+   这样导出 CSV 与打印也带得上。再画一遍会出现两条一样的。 #}
