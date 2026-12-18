@@ -499,6 +499,59 @@ def test_saves_before_recalc_see_fresh_rows():
         db.delete(db.get(models.Voyage, vid))
 
 
+def test_map_viewbox_keeps_every_port():
+    """地图视野框压扁后，港口一个都不能被裁掉。
+
+    视野框从 2:1 压到 2.5:1 是为了给下面的表格让出高度，压掉的是港口
+    上下的留白。留白再省也不能省到点外面去 —— 悄悄少画一个港口，看地图
+    的人会以为航线本来就这么短，这跟不画航迹线是同一类错误。
+    """
+    print("\n[地图视野]")
+    from sqlalchemy import select
+
+    from app import db as database, models
+    from app.web import server as S
+
+    database.init_db()
+    with database.session_scope() as db:
+        cases = [_route(db, v) for v in db.scalars(select(models.Voyage))]
+
+    # 造几种极端分布：单点、纯横向、纯纵向、贴世界边缘、绕大半个地球
+    cases += [
+        [{"x": 500.0, "y": 250.0}],
+        [{"x": 20.0, "y": 250.0}, {"x": 980.0, "y": 250.0}],
+        [{"x": 500.0, "y": 20.0}, {"x": 500.0, "y": 480.0}],
+        [{"x": 5.0, "y": 5.0}, {"x": 40.0, "y": 40.0}],
+        [{"x": 960.0, "y": 460.0}, {"x": 995.0, "y": 495.0}],
+    ]
+
+    clipped = 0
+    for pts in cases:
+        x0, y0, w, h = map(float, S._fit_viewbox(pts).split())
+        for p in pts:
+            if not (x0 <= p["x"] <= x0 + w and y0 <= p["y"] <= y0 + h):
+                clipped += 1
+    check("所有分布下港口都留在框内", clipped == 0, f"{clipped} 个点被裁掉")
+
+    # 高度确实比 2:1 矮了两成，且宽度没动（宽度动了就不是「减高度」而是缩放）
+    pts = [{"x": 100.0, "y": 100.0}, {"x": 400.0, "y": 260.0}]
+    _, _, w, h = map(float, S._fit_viewbox(pts).split())
+    check("视野框压到 2.5:1", abs(w / h - S.MAP_AR) < 0.05, f"{w / h:.2f}")
+    old_h = w / 2.0
+    check("高度减了两成", abs(h / old_h - 0.8) < 0.02, f"{h / old_h:.3f}")
+
+    # 整图兜底不能压：整张世界图压扁会直接切掉高纬度港口
+    far = [{"x": 10.0, "y": 10.0}, {"x": 990.0, "y": 490.0}]
+    check("绕大半个地球时退回整图",
+          S._fit_viewbox(far) == f"0 0 {S.MAP_W} {S.MAP_H}", S._fit_viewbox(far))
+
+
+def _route(db, v):
+    from app.web import server as S
+
+    return S._route_points(v, db)["points"]
+
+
 def test_distance_floor():
     """大圆距离与穿陆判定 —— 只当航距的**下限**用。
 
@@ -604,6 +657,7 @@ def main() -> int:
         test_numfmt()
         test_recalc_submits()
         test_saves_before_recalc_see_fresh_rows()
+        test_map_viewbox_keeps_every_port()
         test_distance_floor()
         test_distance_memory()
     finally:

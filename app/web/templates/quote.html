@@ -243,75 +243,6 @@
     </div>
   </div>
 
-  {# ---- 货源明细 ---- #}
-  <div class="card">
-    <div class="flex items-center justify-between gap-2 mb-2">
-      <div class="section-title mb-0">货源明细</div>
-      <button class="btn-ghost btn-sm" type="button" onclick="addCargo()">+ 添加一行</button>
-    </div>
-    <p class="text-xs text-gray-500 mb-2">
-      改完自动保存并重算。计费吨留空 → 按 <b>实际吨 × 货种系数</b>；
-      运价/佣金留空 → 选货种时带出主数据默认值。灰字是当前生效值。
-    </p>
-    <div class="overflow-x-auto">
-    <table class="w-full stack-table" id="cargo-table">
-      <thead><tr>
-        <th class="th">货种</th><th class="th num">实际吨</th><th class="th num">计费吨</th>
-        <th class="th num">运价</th><th class="th num">Lin.in</th><th class="th num">Lin.out</th>
-        <th class="th num">佣金</th><th class="th">装港</th><th class="th">卸港</th><th class="th"></th>
-      </tr></thead>
-      <tbody id="cargo-body">
-      {% for c in edit_rows.cargo %}
-        {% set eff = v.cargo_lines[loop.index0] if loop.index0 < v.cargo_lines|length else none %}
-        <tr data-i="{{ loop.index0 }}">
-          <td class="td p-1" data-label="货种">
-            <input class="input text-xs py-1" list="dl-cargo" style="width:110px"
-                   data-f="cargo" value="{{ c.cargo }}">
-          </td>
-          <td class="td p-1" data-label="实际吨">
-            <input type="number" step="any" class="input text-xs py-1" style="width:80px"
-                   data-f="mt" value="{{ (c.mt|numfmt) if c.mt else '' }}">
-          </td>
-          <td class="td p-1" data-label="计费吨">
-            <input type="number" step="any" class="input text-xs py-1" style="width:80px"
-                   data-f="rt" value="{{ (c.rt|numfmt) if c.rt else '' }}"
-                   placeholder="{{ '%.0f'|format(eff.rt) if eff and eff.rt else '' }}">
-          </td>
-          <td class="td p-1" data-label="运价">
-            <input type="number" step="any" class="input text-xs py-1" style="width:70px"
-                   data-f="freight" value="{{ (c.freight|numfmt) if c.freight else '' }}">
-          </td>
-          <td class="td p-1" data-label="Lin.in">
-            <input type="number" step="any" class="input text-xs py-1" style="width:60px"
-                   data-f="liner_in" value="{{ (c.liner_in|numfmt) if c.liner_in else '' }}">
-          </td>
-          <td class="td p-1" data-label="Lin.out">
-            <input type="number" step="any" class="input text-xs py-1" style="width:60px"
-                   data-f="liner_out" value="{{ (c.liner_out|numfmt) if c.liner_out else '' }}">
-          </td>
-          <td class="td p-1" data-label="佣金">
-            <input type="number" step="any" class="input text-xs py-1" style="width:70px"
-                   data-f="comm" value="{{ (c.comm|numfmt) if c.comm else '' }}">
-          </td>
-          <td class="td p-1" data-label="装港">
-            <input class="input text-xs py-1" list="dl-ports" style="width:110px"
-                   data-f="load_port" value="{{ c.load_port }}">
-          </td>
-          <td class="td p-1" data-label="卸港">
-            <input class="input text-xs py-1" list="dl-ports" style="width:110px"
-                   data-f="disch_port" value="{{ c.disch_port }}">
-          </td>
-          <td class="td p-1">
-            <button type="button" class="btn-bare" title="删除此行" aria-label="删除此行"
-                    onclick="delCargo(this)"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6 17.6 19a2 2 0 0 1-2 1.9H8.4a2 2 0 0 1-2-1.9L5.5 6"/><path d="M10 11v6M14 11v6"/></svg></button>
-          </td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    </div>
-  </div>
-
   {# ---- 港口挂靠与航段：左填右算 ---- #}
   <div class="card">
     <div class="flex items-center justify-between gap-2 mb-2">
@@ -409,6 +340,75 @@
               <button type="button" class="btn-bare" onclick="delPort(this)"
                       title="删除此行" aria-label="删除此行"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6 17.6 19a2 2 0 0 1-2 1.9H8.4a2 2 0 0 1-2-1.9L5.5 6"/><path d="M10 11v6M14 11v6"/></svg></button>
             </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  {# ---- 货源明细 ---- #}
+  <div class="card">
+    <div class="flex items-center justify-between gap-2 mb-2">
+      <div class="section-title mb-0">货源明细</div>
+      <button class="btn-ghost btn-sm" type="button" onclick="addCargo()">+ 添加一行</button>
+    </div>
+    <p class="text-xs text-gray-500 mb-2">
+      改完自动保存并重算。计费吨留空 → 按 <b>实际吨 × 货种系数</b>；
+      运价/佣金留空 → 选货种时带出主数据默认值。灰字是当前生效值。
+    </p>
+    <div class="overflow-x-auto">
+    <table class="w-full stack-table" id="cargo-table">
+      <thead><tr>
+        <th class="th">货种</th><th class="th num">实际吨</th><th class="th num">计费吨</th>
+        <th class="th num">运价</th><th class="th num">Lin.in</th><th class="th num">Lin.out</th>
+        <th class="th num">佣金</th><th class="th">装港</th><th class="th">卸港</th><th class="th"></th>
+      </tr></thead>
+      <tbody id="cargo-body">
+      {% for c in edit_rows.cargo %}
+        {% set eff = v.cargo_lines[loop.index0] if loop.index0 < v.cargo_lines|length else none %}
+        <tr data-i="{{ loop.index0 }}">
+          <td class="td p-1" data-label="货种">
+            <input class="input text-xs py-1" list="dl-cargo" style="width:110px"
+                   data-f="cargo" value="{{ c.cargo }}">
+          </td>
+          <td class="td p-1" data-label="实际吨">
+            <input type="number" step="any" class="input text-xs py-1" style="width:80px"
+                   data-f="mt" value="{{ (c.mt|numfmt) if c.mt else '' }}">
+          </td>
+          <td class="td p-1" data-label="计费吨">
+            <input type="number" step="any" class="input text-xs py-1" style="width:80px"
+                   data-f="rt" value="{{ (c.rt|numfmt) if c.rt else '' }}"
+                   placeholder="{{ '%.0f'|format(eff.rt) if eff and eff.rt else '' }}">
+          </td>
+          <td class="td p-1" data-label="运价">
+            <input type="number" step="any" class="input text-xs py-1" style="width:70px"
+                   data-f="freight" value="{{ (c.freight|numfmt) if c.freight else '' }}">
+          </td>
+          <td class="td p-1" data-label="Lin.in">
+            <input type="number" step="any" class="input text-xs py-1" style="width:60px"
+                   data-f="liner_in" value="{{ (c.liner_in|numfmt) if c.liner_in else '' }}">
+          </td>
+          <td class="td p-1" data-label="Lin.out">
+            <input type="number" step="any" class="input text-xs py-1" style="width:60px"
+                   data-f="liner_out" value="{{ (c.liner_out|numfmt) if c.liner_out else '' }}">
+          </td>
+          <td class="td p-1" data-label="佣金">
+            <input type="number" step="any" class="input text-xs py-1" style="width:70px"
+                   data-f="comm" value="{{ (c.comm|numfmt) if c.comm else '' }}">
+          </td>
+          <td class="td p-1" data-label="装港">
+            <input class="input text-xs py-1" list="dl-ports" style="width:110px"
+                   data-f="load_port" value="{{ c.load_port }}">
+          </td>
+          <td class="td p-1" data-label="卸港">
+            <input class="input text-xs py-1" list="dl-ports" style="width:110px"
+                   data-f="disch_port" value="{{ c.disch_port }}">
+          </td>
+          <td class="td p-1">
+            <button type="button" class="btn-bare" title="删除此行" aria-label="删除此行"
+                    onclick="delCargo(this)"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6 17.6 19a2 2 0 0 1-2 1.9H8.4a2 2 0 0 1-2-1.9L5.5 6"/><path d="M10 11v6M14 11v6"/></svg></button>
           </td>
         </tr>
       {% endfor %}

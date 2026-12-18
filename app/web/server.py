@@ -571,6 +571,12 @@ def _map_xy(lng: float, lat: float) -> tuple[float, float]:
     return (lng + 180.0) / 360.0 * MAP_W, (90.0 - lat) / 180.0 * MAP_H
 
 
+# 裁剪出来的视野框用 2.5:1，不是底图的 2:1 —— 中栏高度大半被地图占掉了，
+# 下面的表格要滚很久才看得见。只压高度不动宽度，横向比例与投影都不变，
+# 代价是港口上下的留白从 70% 收到 36%（见 _fit_viewbox）。
+MAP_AR = 2.5
+
+
 def _route_points(v_orm, db) -> dict:
     """把这条航线的港口按挂靠顺序投到地图坐标上。
 
@@ -642,9 +648,13 @@ def _fit_viewbox(pts: list[dict]) -> str:
     span_y = max(y1 - y0, 45.0)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
 
-    # 保持与底图一致的 2:1，否则投影会被拉变形
+    # 宽度按留白系数算，高度再压扁到 MAP_AR。压高度不会拉变形 ——
+    # viewBox 与元素同比，SVG 就是等比缩放，只是上下少显示一截。
+    # 少多少：h = w/MAP_AR ≥ span_y/MAP_AR × 1.7 = 1.36 × 纵向跨度，
+    # 港口上下的留白从原来的 70% 收到 36%，点不会被裁掉。
     w = max(span_x * 1.7, span_y * 2 * 1.7)
-    h = w / 2
+    h = w / MAP_AR
+    # 绕了大半个地球时不裁：整图本来就要完整显示，裁了会丢港口
     if w > MAP_W * 0.78:
         w, h = MAP_W, MAP_H
     x0 = min(max(cx - w / 2, 0.0), MAP_W - w)
