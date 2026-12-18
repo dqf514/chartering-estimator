@@ -209,20 +209,28 @@
   {# ---- 航线图：港口位置与挂靠顺序 ----
      底图是离线生成的 world.svg（Natural Earth 陆地，等距圆柱投影）。
      港口点的投影公式与底图同一套（server._map_xy），换了会画到海上去。 #}
-  <div class="card p-0 overflow-hidden">
+  <div class="card p-0 overflow-hidden" id="route-card">
     <div class="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-gray-200">
       <div class="section-title mb-0">航线</div>
-      {% if route.missing %}
-      <span class="text-xs text-amber-700">{{ route.missing|length }} 个港口无坐标未画出</span>
-      {% endif %}
+      <div class="flex items-center gap-2">
+        {% if route.missing %}
+        <span class="text-xs text-amber-700">{{ route.missing|length }} 个港口无坐标未画出</span>
+        {% endif %}
+        <button type="button" id="route-toggle" class="btn-ghost btn-sm"
+                onclick="toggleRoute()" aria-expanded="true" aria-controls="route-body">收起</button>
+      </div>
     </div>
+    <div id="route-body">
     <svg viewBox="{{ route.viewbox }}" class="block w-full bg-[#dce6f0]"
          role="img" aria-label="航线地图：{{ route.points|length }} 个港口">
       <image href="/static/world.svg" x="0" y="0" width="1000" height="500"/>
-      {% for s in route.segs %}
-      <line x1="{{ s.x1 }}" y1="{{ s.y1 }}" x2="{{ s.x2 }}" y2="{{ s.y2 }}"
-            stroke="#2563eb" stroke-width="2.5" stroke-linecap="round" opacity="0.75"/>
-      {% endfor %}
+      {# 这里**不画航迹线**，是刻意的。
+         大圆航线（两点间最短的球面路径）对船是误导的：拿两条真实航线
+         实测，13 个采样点各有 7 个落在陆地上 —— 东亚→西非那条走
+         蒙古—里海—阿拉伯—撒哈拉，东南亚→南非那条直接切过印度与非洲大陆。
+         真船要绕马六甲、过苏伊士或绕好望角，那是另一套算法。
+         与其画一条看着像航迹、实际横穿大陆的线，不如不画 ——
+         港口点是主数据里的真实坐标，那是事实，可以画。 #}
       {% for pt in route.points %}
       {# 半径与字号按视野比例缩，放大后点不会糊成一团、字不会顶穿地图 #}
       <circle cx="{{ pt.x }}" cy="{{ pt.y }}" r="{{ (6*route.k)|round(1) }}"
@@ -232,6 +240,7 @@
             style="paint-order:stroke;stroke:#eaf1f8;stroke-width:{{ (3.5*route.k)|round(1) }}px">{{ pt.name }}</text>
       {% endfor %}
     </svg>
+    </div>
   </div>
 
   {# ---- 货源明细 ---- #}
@@ -615,6 +624,28 @@
 
 {% block scripts %}
 <script>
+/* 航线图收起/展开。中栏被两张宽表占满时，地图是第一个能让位的东西。
+   记住选择 —— 每次进来都要重按一次很烦。 */
+function toggleRoute() {
+  const body = document.getElementById('route-body');
+  const btn = document.getElementById('route-toggle');
+  if (!body || !btn) return;
+  const open = body.classList.toggle('hidden');
+  btn.textContent = open ? '展开' : '收起';
+  btn.setAttribute('aria-expanded', String(!open));
+  localStorage.setItem('ce_route_open', open ? '0' : '1');
+}
+(function () {
+  const body = document.getElementById('route-body');
+  const btn = document.getElementById('route-toggle');
+  if (!body || !btn) return;
+  if (localStorage.getItem('ce_route_open') === '0') {
+    body.classList.add('hidden');
+    btn.textContent = '展开';
+    btn.setAttribute('aria-expanded', 'false');
+  }
+})();
+
 /* 导出必须按当前输入框的参数走。以前只带 voyage_id，服务端读的是库里存的
    利润率与口径开关 —— 勾了去重屏幕 58.92、导出 59.74，客户却看不到差别。 */
 function syncExportLink() {

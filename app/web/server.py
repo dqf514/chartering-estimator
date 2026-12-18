@@ -570,19 +570,13 @@ def _route_points(v_orm, db) -> dict:
         x, y = _map_xy(float(c[1]), float(c[0]))
         pts.append({"name": n, "x": round(x, 1), "y": round(y, 1)})
 
-    # 跨 ±180° 的航段要拆成两段画，否则一条线横穿整张图
-    segs = []
-    for a, b in zip(pts, pts[1:]):
-        if abs(b["x"] - a["x"]) > MAP_W / 2:
-            segs.append({"x1": a["x"], "y1": a["y"], "x2": 0.0 if b["x"] > a["x"] else MAP_W,
-                         "y2": (a["y"] + b["y"]) / 2})
-            segs.append({"x1": MAP_W if b["x"] > a["x"] else 0.0, "y1": (a["y"] + b["y"]) / 2,
-                         "x2": b["x"], "y2": b["y"]})
-        else:
-            segs.append({"x1": a["x"], "y1": a["y"], "x2": b["x"], "y2": b["y"]})
+    # 不画航迹线，所以这里也不再把相邻点连成段。
+    # 大圆航线实测 13 个点里 7 个穿陆地（东亚→西非那条走蒙古—里海—阿拉伯—
+    # 撒哈拉，东南亚→南非那条直接切过印度与非洲大陆），画出来是误导。
+    # 真要做航迹得走苏伊士/马六甲/好望角这类 chokepoint 路由，是另一套东西。
 
     vb = _fit_viewbox(pts)
-    return {"points": pts, "segs": segs, "missing": missing, "total": len(order),
+    return {"points": pts, "missing": missing, "total": len(order),
             "viewbox": vb, "k": _vb_w(vb) / 780.0}
 
 
