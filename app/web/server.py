@@ -523,6 +523,104 @@ def _dropped_ports(v_orm) -> int:
     return max(0, len(v_orm.port_calls) - 11)
 
 
+# ---------------------------------------------------------------- 航线地图
+#
+# 等距圆柱投影。world.svg 是按同一套公式生成的，两边的映射必须一致，
+# 否则港口点会画到海上去。
+MAP_W, MAP_H = 1000, 500
+
+
+def _map_xy(lng: float, lat: float) -> tuple[float, float]:
+    return (lng + 180.0) / 360.0 * MAP_W, (90.0 - lat) / 180.0 * MAP_H
+
+
+def _route_points(v_orm, db) -> dict:
+    """把这条航线的港口按挂靠顺序投到地图坐标上。
+
+    顺序：起始港 → 各挂靠港（去重）。坐标来自主数据，没有坐标的港口
+    画不出来，得如实说有几个没画 —— 悄悄少画几个点，看地图的人会
+    以为航线本来就这么短。
+    """
+    coords = {
+        p.name.strip().lower(): (p.latitude, p.longitude)
+        for p in db.scalars(select(models.Port))
+        if p.latitude is not None and p.longitude is not None
+    }
+
+    order: list[str] = []
+    sp = (v_orm.start_port or "").strip()
+    if sp and sp.upper() != "ST":
+        order.append(sp)
+    for cl in v_orm.cargo_lines:
+        for key in ("load_port", "disch_port"):
+            n = (getattr(cl, key) or "").strip()
+            if n and n not in order:
+                order.append(n)
+    for pc in v_orm.port_calls:
+        n = (pc.name or "").strip()
+        if n and n not in order:
+            order.append(n)
+
+    pts, missing = [], []
+    for n in order:
+        c = coords.get(n.strip().lower())
+        if c is None:
+            missing.append(n)
+            continue
+        x, y = _map_xy(float(c[1]), float(c[0]))
+        pts.append({"name": n, "x": round(x, 1), "y": round(y, 1)})
+
+    # 跨 ±180° 的航段要拆成两段画，否则一条线横穿整张图
+    segs = []
+    for a, b in zip(pts, pts[1:]):
+        if abs(b["x"] - a["x"]) > MAP_W / 2:
+            segs.append({"x1": a["x"], "y1": a["y"], "x2": 0.0 if b["x"] > a["x"] else MAP_W,
+                         "y2": (a["y"] + b["y"]) / 2})
+            segs.append({"x1": MAP_W if b["x"] > a["x"] else 0.0, "y1": (a["y"] + b["y"]) / 2,
+                         "x2": b["x"], "y2": b["y"]})
+        else:
+            segs.append({"x1": a["x"], "y1": a["y"], "x2": b["x"], "y2": b["y"]})
+
+    vb = _fit_viewbox(pts)
+    return {"points": pts, "segs": segs, "missing": missing, "total": len(order),
+            "viewbox": vb, "k": _vb_w(vb) / 780.0}
+
+
+def _vb_w(vb: str) -> float:
+    try:
+        return float(vb.split()[2])
+    except (IndexError, ValueError):
+        return float(MAP_W)
+
+
+def _fit_viewbox(pts: list[dict]) -> str:
+    """按港口分布裁剪视野。
+
+    整张世界图对一条中国—西非航线来说大半是空的，两个点缩在角落根本
+    看不清彼此。按包围盒放大才读得出航迹；航线本身绕了大半个地球时
+    （包围盒超过世界的四分之三）才退回整图。
+    """
+    if not pts:
+        return f"0 0 {MAP_W} {MAP_H}"
+    xs = [p["x"] for p in pts]
+    ys = [p["y"] for p in pts]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+
+    # 至少留出这么大一片，单点航线也不至于怼到脸上
+    span_x = max(x1 - x0, 90.0)
+    span_y = max(y1 - y0, 45.0)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+
+    # 保持与底图一致的 2:1，否则投影会被拉变形
+    w = max(span_x * 1.7, span_y * 2 * 1.7)
+    h = w / 2
+    if w > MAP_W * 0.78:
+        w, h = MAP_W, MAP_H
+    x0 = min(max(cx - w / 2, 0.0), MAP_W - w)
+    y0 = min(max(cy - h / 2, 0.0), MAP_H - h)
+    return f"{x0:.0f} {y0:.0f} {w:.0f} {h:.0f}"
+
+
 def _edit_rows(v_orm) -> dict:
     """可编辑表格的初值：取**库里存的原始**值，不取回填后的。
 
@@ -641,6 +739,7 @@ def index(request: Request, voyage_id: str = ""):
         fixes = repo.fixes_from(target)
         # 可编辑表格的初值必须在会话内取（出了会话就脱离实例）
         edit_rows = _edit_rows(target)
+        route = _route_points(target, db)
         vessels = list(db.scalars(
             select(models.Vessel)
             .where(models.Vessel.is_archived.is_(False))
@@ -689,6 +788,7 @@ def index(request: Request, voyage_id: str = ""):
             history=_recent_quotes(u.id, limit=8),
             sensitivity=sensitivity,
             edit_rows=edit_rows,
+            route=route,
             vessels=vessels,
             ports=ports,
             cargos=cargos,
@@ -815,6 +915,7 @@ def post_quote(
 
         pyd = repo.voyage_to_pydantic(target, db)
         edit_rows = _edit_rows(target)
+        route = _route_points(target, db)
         vessels = list(db.scalars(
             select(models.Vessel)
             .where(models.Vessel.is_archived.is_(False))
@@ -903,6 +1004,7 @@ def post_quote(
             history=_recent_quotes(u.id),
             sensitivity=sensitivity,
             edit_rows=edit_rows,
+            route=route,
             vessels=vessels,
             ports=ports,
             cargos=cargos,

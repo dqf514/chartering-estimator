@@ -36,121 +36,140 @@
 
 {% block content %}
 
-<!-- ===== ① 输入区：数值一行 · 选项一行 · 按钮一行 ===== -->
+<!-- ===== 三栏工作台：左输入 · 中数据 · 右算账 =====
+     参考专业船务系统的排布：改的东西在左、干活的数据在中间、
+     钱在最右一列从上读到下。三块同屏，不用来回滚。 -->
 <form method="post" action="/quote">
 <input type="hidden" name="voyage_id" value="{{ current.id }}">
 <input type="hidden" name="with_intel" id="with-intel" value="1">
 
-<div class="card mb-3">
-  {# param_state：POST 重算后回填用户输入；GET 首屏用航线存的默认值 #}
+<div class="grid grid-cols-1 xl:grid-cols-[15rem_minmax(0,1fr)_19rem] gap-3 items-start">
+
+  {# ================= 左栏：输入 ================= #}
+  <div class="space-y-3 xl:sticky xl:top-14">
   {% set ps = (param_state if param_state else {}) %}
 
-  {# 第零行：航线本身。改了就自动存，不用再跳编辑页 #}
-  <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-[minmax(0,1fr)_10rem_12rem] gap-2 mb-3 pb-3 border-b border-gray-200">
-    <div>
-      <label class="label">航线名称</label>
-      <input class="input" id="voyage-name-input" name="name" maxlength="200"
-             value="{{ current.name }}">
-    </div>
-    <div>
-      <label class="label">开航日期</label>
-      <input class="input" type="date" name="start_date"
-             value="{{ current.start_date or '' }}">
-    </div>
-    <div>
-      <label class="label">起始港</label>
-      <input class="input" name="start_port" list="dl-ports" autocomplete="off"
-             value="{{ '' if current.start_port == 'ST' else current.start_port }}"
-             placeholder="ST（引擎口径）">
-    </div>
-  </div>
-
-  {# 第一行：数值与文本输入 #}
-  <div class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
-    <div>
-      <label class="label">目标利润率 %</label>
-      <input class="input" type="number" name="target_margin"
-             value="{{ ps.get('target_margin', current.target_margin_pct) }}" step="0.5">
-    </div>
-    <div>
-      <label class="label">区间浮动 %</label>
-      <input class="input" type="number" name="band"
-             value="{{ ps.get('band', current.band_pct) }}" step="0.5">
-    </div>
-    <div>
-      <label class="label">燃油单价 $/吨</label>
-      <input class="input" type="number" name="fo_price" step="1"
-             value="{{ ps.get('fo_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
-    </div>
-    <div>
-      <label class="label">柴油单价 $/吨</label>
-      <input class="input" type="number" name="do_price" step="1"
-             value="{{ ps.get('do_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
-    </div>
-    <div>
-      <label class="label">报价单号</label>
-      <input class="input" type="text" name="quote_no" maxlength="40"
-             value="{{ ps.get('quote_no', '') if ps else '' }}" placeholder="留空自动生成">
-    </div>
-    <div>
-      <label class="label">客户</label>
-      <input class="input" type="text" name="customer" maxlength="80"
-             value="{{ ps.get('customer', '') if ps else '' }}" placeholder="可选">
-    </div>
-    <div>
-      <label class="label">报价有效期至</label>
-      <input class="input" type="date" name="valid_until"
-             value="{{ ps.get('valid_until', '') if ps else '' }}">
+  <div class="card">
+    <div class="section-title">航线</div>
+    <div class="space-y-2">
+      <div>
+        <label class="label">航线名称</label>
+        <input class="input" id="voyage-name-input" name="name" maxlength="200"
+               value="{{ current.name }}">
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="label">开航日期</label>
+          <input class="input" type="date" name="start_date"
+                 value="{{ current.start_date or '' }}">
+        </div>
+        <div>
+          <label class="label">起始港</label>
+          <input class="input" name="start_port" list="dl-ports" autocomplete="off"
+                 value="{{ '' if current.start_port == 'ST' else current.start_port }}"
+                 placeholder="ST">
+        </div>
+      </div>
     </div>
   </div>
 
-  {# 第二行：口径开关。标签刻意写短以保住一行，完整说明挂在 title 上 #}
-  <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-gray-600 mt-3">
-    <label class="flex items-center gap-1.5 cursor-default"
-           title="原表把 PORT D/A 重复计入一次，导致成本虚高。这是四处口径问题里影响最大的一处。">
-      <input type="checkbox" name="dedupe_port_da" value="1"
-             {% if fixes.dedupe_port_da %}checked{% endif %}>
-      去重 PORT D/A（影响最大）
-    </label>
-    <label class="flex items-center gap-1.5 cursor-default"
-           title="原表把 CARGO CLAIM 与 MISC 各计一次，同一笔算两遍。">
-      <input type="checkbox" name="dedupe_cargo_claim" value="1"
-             {% if fixes.dedupe_cargo_claim %}checked{% endif %}>
-      去重 CARGO CLAIM
-    </label>
-    <label class="flex items-center gap-1.5 cursor-default"
-           title="原表首港航段的判断条件恒假，首段天数算不出来。当前航线的这一段本来就是 0，开了也没差别。">
-      <input type="checkbox" name="drop_first_leg" value="1"
-             {% if fixes.drop_first_leg_days %}checked{% endif %}>
-      剔除首港航段天数
-    </label>
-    <label class="flex items-center gap-1.5 cursor-default"
-           title="原表不分压载/满载，一律按 20.5 吨/天算油耗。开启后按船舶实际油耗曲线走。">
-      <input type="checkbox" name="use_curve" value="1"
-             {% if fixes.use_consumption_curve %}checked{% endif %}>
-      用实际油耗曲线替代 20.5t/天
-    </label>
-    <label class="flex items-center gap-1.5 text-gray-700 cursor-default"
-           title="不勾 = 只试算，改完的利润率和开关不落库；勾上才会写进这条航线，成为下次打开的默认值。">
-      <input type="checkbox" name="persist" value="1"
-             {% if ps.get('persist') %}checked{% endif %}>
-      保存为航线默认（不勾=只试算）
-    </label>
+  <div class="card">
+    <div class="section-title">报价</div>
+    <div class="space-y-2">
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="label">目标利润率 %</label>
+          <input class="input" type="number" name="target_margin"
+                 value="{{ ps.get('target_margin', current.target_margin_pct) }}" step="0.5">
+        </div>
+        <div>
+          <label class="label">区间浮动 %</label>
+          <input class="input" type="number" name="band"
+                 value="{{ ps.get('band', current.band_pct) }}" step="0.5">
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="label">燃油单价 $/吨</label>
+          <input class="input" type="number" name="fo_price" step="1"
+                 value="{{ ps.get('fo_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
+        </div>
+        <div>
+          <label class="label">柴油单价 $/吨</label>
+          <input class="input" type="number" name="do_price" step="1"
+                 value="{{ ps.get('do_price') or '' if ps else '' }}" placeholder="留空=不覆盖">
+        </div>
+      </div>
+      <div>
+        <label class="label">报价单号</label>
+        <input class="input" type="text" name="quote_no" maxlength="40"
+               value="{{ ps.get('quote_no', '') if ps else '' }}" placeholder="留空自动生成">
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="label">客户</label>
+          <input class="input" type="text" name="customer" maxlength="80"
+                 value="{{ ps.get('customer', '') if ps else '' }}" placeholder="可选">
+        </div>
+        <div>
+          <label class="label">有效期至</label>
+          <input class="input" type="date" name="valid_until"
+                 value="{{ ps.get('valid_until', '') if ps else '' }}">
+        </div>
+      </div>
+    </div>
   </div>
 
-  {# 第三行：动作 #}
-  <div class="flex flex-wrap items-center gap-2 mt-3">
-    <button class="btn-primary" type="submit" id="recalc-btn">重算报价</button>
-    <button class="btn-ghost" type="button" onclick="toggleIntel(this)">不取数快算</button>
-    <button class="btn-ghost inline-flex items-center gap-1.5" type="button" onclick="window.print()" aria-label="打印报价单"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>打印</button>
+  <div class="card">
+    <div class="section-title">口径</div>
+    <div class="space-y-1.5 text-xs text-gray-600">
+      <label class="flex items-start gap-1.5 cursor-default"
+             title="原表把 PORT D/A 重复计入一次，导致成本虚高。这是四处口径问题里影响最大的一处。">
+        <input type="checkbox" name="dedupe_port_da" value="1" class="mt-0.5"
+               {% if fixes.dedupe_port_da %}checked{% endif %}>
+        去重 PORT D/A（影响最大）
+      </label>
+      <label class="flex items-start gap-1.5 cursor-default"
+             title="原表把 CARGO CLAIM 与 MISC 各计一次，同一笔算两遍。">
+        <input type="checkbox" name="dedupe_cargo_claim" value="1" class="mt-0.5"
+               {% if fixes.dedupe_cargo_claim %}checked{% endif %}>
+        去重 CARGO CLAIM
+      </label>
+      <label class="flex items-start gap-1.5 cursor-default"
+             title="原表首港航段的判断条件恒假，首段天数算不出来。当前航线的这一段本来就是 0，开了也没差别。">
+        <input type="checkbox" name="drop_first_leg" value="1" class="mt-0.5"
+               {% if fixes.drop_first_leg_days %}checked{% endif %}>
+        剔除首港航段天数
+      </label>
+      <label class="flex items-start gap-1.5 cursor-default"
+             title="原表不分压载/满载，一律按 20.5 吨/天算油耗。开启后按船舶实际油耗曲线走。">
+        <input type="checkbox" name="use_curve" value="1" class="mt-0.5"
+               {% if fixes.use_consumption_curve %}checked{% endif %}>
+        用实际油耗曲线替代 20.5t/天
+      </label>
+      <label class="flex items-start gap-1.5 text-gray-700 cursor-default"
+             title="不勾 = 只试算，改完的利润率和开关不落库；勾上才会写进这条航线，成为下次打开的默认值。">
+        <input type="checkbox" name="persist" value="1" class="mt-0.5"
+               {% if ps.get('persist') %}checked{% endif %}>
+        保存为航线默认（不勾=只试算）
+      </label>
+    </div>
+  </div>
+
+  <div class="card space-y-2">
+    <button class="btn-primary w-full" type="submit" id="recalc-btn">重算报价</button>
+    <div class="grid grid-cols-2 gap-2">
+      <button class="btn-ghost" type="button" onclick="toggleIntel(this)">不取数快算</button>
+      <button class="btn-ghost inline-flex items-center justify-center gap-1.5" type="button"
+              onclick="window.print()" aria-label="打印报价单"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>打印</button>
+    </div>
     {# 导出的参数由 JS 按当前输入框拼（见 syncExportLink）：
        屏幕上一个价、发出去另一个价，是这工具最不能出的错 #}
-    <a class="btn-ghost inline-flex items-center gap-1.5" id="export-link"
-       href="/quote/export?voyage_id={{ current.id }}">导出 CSV</a>
-    <span class="text-xs text-gray-500 ml-auto hidden xl:inline">CSV 可直接用 Excel 打开</span>
+    <a class="btn-ghost w-full inline-flex items-center justify-center gap-1.5"
+       id="export-link" href="/quote/export?voyage_id={{ current.id }}">导出 CSV</a>
   </div>
-</div>
-</form>
+
+  </div>{# /左栏 #}
 
 <!-- ===== ② 提示区：可拖动浮窗，不占正文高度 =====
      关掉就不再自动弹出；重算后告警内容变了（指纹不同）才重新弹出。
@@ -184,9 +203,36 @@
      行由 Jinja 渲染，不用 JS 拼 —— 反馈 #2 那个「数字保存全丢」的坑
      正是因为行是 JS 拼的、data-f/data-i 漏了才出现。渲染在服务端，
      这些属性就跟表头在同一个文件里被看见，而且没有 JS 也读得到表。 -->
-{# 两张表都**独占整行**：货源 10 列、港口挂靠 11 列，两列并排时每张只剩
-   ~680px，算出列直接被推到屏幕外 —— 要对着算出来的数改输入，看不见等于没用。 #}
-<div class="space-y-3 mb-3">
+  {# ================= 中栏：航线图 + 可直接编辑的数据 ================= #}
+  <div class="space-y-3 min-w-0">
+
+  {# ---- 航线图：港口位置与挂靠顺序 ----
+     底图是离线生成的 world.svg（Natural Earth 陆地，等距圆柱投影）。
+     港口点的投影公式与底图同一套（server._map_xy），换了会画到海上去。 #}
+  <div class="card p-0 overflow-hidden">
+    <div class="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-gray-200">
+      <div class="section-title mb-0">航线</div>
+      {% if route.missing %}
+      <span class="text-xs text-amber-700">{{ route.missing|length }} 个港口无坐标未画出</span>
+      {% endif %}
+    </div>
+    <svg viewBox="{{ route.viewbox }}" class="block w-full bg-[#dce6f0]"
+         role="img" aria-label="航线地图：{{ route.points|length }} 个港口">
+      <image href="/static/world.svg" x="0" y="0" width="1000" height="500"/>
+      {% for s in route.segs %}
+      <line x1="{{ s.x1 }}" y1="{{ s.y1 }}" x2="{{ s.x2 }}" y2="{{ s.y2 }}"
+            stroke="#2563eb" stroke-width="2.5" stroke-linecap="round" opacity="0.75"/>
+      {% endfor %}
+      {% for pt in route.points %}
+      {# 半径与字号按视野比例缩，放大后点不会糊成一团、字不会顶穿地图 #}
+      <circle cx="{{ pt.x }}" cy="{{ pt.y }}" r="{{ (6*route.k)|round(1) }}"
+              fill="#fff" stroke="#1d4ed8" stroke-width="{{ (2.5*route.k)|round(1) }}"/>
+      <text x="{{ pt.x }}" y="{{ pt.y - 11*route.k }}" text-anchor="middle"
+            font-size="{{ (12*route.k)|round(1) }}" font-weight="600" fill="#0f2d52"
+            style="paint-order:stroke;stroke:#eaf1f8;stroke-width:{{ (3.5*route.k)|round(1) }}px">{{ pt.name }}</text>
+      {% endfor %}
+    </svg>
+  </div>
 
   {# ---- 货源明细 ---- #}
   <div class="card">
@@ -338,7 +384,20 @@
     </table>
     </div>
   </div>
-</div>
+
+  </div>{# /中栏 #}
+
+  {# ================= 右栏：算账 =================
+     #wb-results 里是 _wb_results.html —— 首屏与自动重算共用同一份渲染，
+     数字格式化只有 Jinja 一套 #}
+  <div class="space-y-3 xl:sticky xl:top-14 min-w-0">
+  <div id="wb-results">
+    {% include "_wb_results.html" %}
+  </div>
+  </div>{# /右栏 #}
+
+</div>{# /三栏 #}
+</form>
 
 <datalist id="dl-ports">
   {% for pt in ports %}<option value="{{ pt.name }}"></option>{% endfor %}
@@ -393,12 +452,7 @@
       </div>
     </td>
   </tr>
-</template><!-- ===== ④ 底部：结果区 =====
-     渲染在 _wb_results.html —— 首屏与自动重算共用同一份，
-     数字格式化只有 Jinja 一套，不存在「两边各写一遍」的漂移。 -->
-<div id="wb-results">
-  {% include "_wb_results.html" %}
-</div>
+</template>
 
 <!-- 算出列片段：输入框与算出列同在一行，整表重建会打断光标，
      所以只给算出的格子，由 JS 按行号拷过去。
