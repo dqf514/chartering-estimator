@@ -431,6 +431,30 @@
 </div>{# /三栏 #}
 </form>
 
+{# ===== 重算进度 =====
+   一次重算要 10 秒上下，冷缓存时更久，而这期间整页是冻住的，
+   只有按钮上一句「重算中…」—— 看不出是在等网络还是在算数。
+   台阶清单由服务端给（quote_stages），前端不自己抄一份：
+   抄一份就会在服务端加了阶段之后，进度条走到一半没台阶。
+   进度是服务端真报的，不是按时间编的 —— 编的进度条比没有更坏。 #}
+<div id="recalc-overlay"
+     class="fixed inset-0 z-[60] hidden items-center justify-center p-4 bg-slate-900/40"
+     role="dialog" aria-modal="true" aria-labelledby="recalc-title">
+  <div class="card w-full max-w-md shadow-xl">
+    <div class="flex items-baseline justify-between gap-2 mb-2">
+      <span id="recalc-title" class="section-title mb-0">重算报价</span>
+      <span id="recalc-pct" class="text-xs tabular-nums text-gray-500">0%</span>
+    </div>
+    <div id="recalc-track" class="h-1.5 bg-gray-200 rounded-sm overflow-hidden mb-3"
+         role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div id="recalc-bar" class="h-full bg-blue-600 transition-[width] duration-200"
+           style="width:0%"></div>
+    </div>
+    <ol id="recalc-steps" class="space-y-1 text-xs"></ol>
+    <p id="recalc-note" class="text-xs text-gray-400 mt-2"></p>
+  </div>
+</div>
+
 <datalist id="dl-ports">
   {% for pt in ports %}<option value="{{ pt.name }}"></option>{% endfor %}
 </datalist>
@@ -688,18 +712,174 @@ function syncExportLink() {
   a.href = '/quote/export?' + p.toString();
 }
 
-/* 反馈 #12.6 的防连点。
+/* 反馈 #12.6 的防连点 + 重算进度。
    注意：禁用必须挂在 form 的 submit 事件上，不能写在按钮的 onclick 里 ——
    在 onclick 里把提交按钮 disabled 掉，浏览器会连这次提交一起取消，
    按钮变成「重算中…」但一个请求都发不出去（实测如此）。
    submit 事件时提交已经决定，这时候再禁用才安全。 */
+
+/* 台阶清单由服务端渲染进来，前端不另抄一份 */
+const RECALC_STAGES = {{ (quote_stages if quote_stages else [])|tojson }};
+
 (function () {
   const form = document.querySelector('form[action="/quote"]');
+  const overlay = document.getElementById('recalc-overlay');
+  const bar = document.getElementById('recalc-bar');
+  const track = document.getElementById('recalc-track');
+  const pctEl = document.getElementById('recalc-pct');
+  const list = document.getElementById('recalc-steps');
+  const note = document.getElementById('recalc-note');
   if (!form) return;
-  form.addEventListener('submit', () => {
+
+  const btn = document.getElementById('recalc-btn');
+  let busy = false;
+
+  function disable() {
     form.querySelectorAll('button').forEach(b => { b.disabled = true; });
-    const btn = document.getElementById('recalc-btn');
     if (btn) btn.textContent = '重算中…';
+  }
+
+  /* 台阶按服务端给的清单画。done/total 只在「取行情」这种有子步骤的
+     阶段里给，其余阶段是 0/0 —— 那种阶段一格顶一格地跳。 */
+  function paint(plan) {
+    list.innerHTML = plan.map(([key, label]) =>
+      `<li class="flex items-start gap-1.5 whitespace-nowrap" data-stage="${key}">`
+      + `<span class="ico-slot shrink-0 text-gray-300">○</span>`
+      + `<span class="lbl text-gray-400">${esc(label)}</span>`
+      + `<span class="detail text-gray-400 truncate min-w-0"></span></li>`).join('');
+  }
+
+  function markStage(key, state, detail) {
+    const li = list.querySelector(`[data-stage="${key}"]`);
+    if (!li) return;
+    const slot = li.querySelector('.ico-slot');
+    const lbl = li.querySelector('.lbl');
+    const det = li.querySelector('.detail');
+    if (state === 'done') {
+      slot.textContent = '✓'; slot.className = 'ico-slot shrink-0 text-green-600';
+      lbl.className = 'lbl text-gray-500';
+    } else if (state === 'run') {
+      slot.textContent = '▶'; slot.className = 'ico-slot shrink-0 text-blue-600';
+      lbl.className = 'lbl text-gray-900 font-medium';
+    }
+    // 细节挂在阶段名后面，不覆盖阶段名 —— 「取行情与油价」被换成
+    // 某一个源的名字，就看不出现在到底在哪一步了
+    det.textContent = detail ? ' · ' + detail : '';
+  }
+
+  /* 百分比：已经走完的阶段占整数格，当前阶段里按 done/total 推进。
+     没到 100% 就是没到 100% —— 不做「快好了」的假象。 */
+  function fill(doneKeys, curKey, done, total) {
+    const n = RECALC_STAGES.length || 1;
+    const idx = RECALC_STAGES.findIndex(([k]) => k === curKey);
+    const base = idx < 0 ? doneKeys.length : RECALC_STAGES
+      .slice(0, idx).filter(([k]) => doneKeys.includes(k)).length;
+    const frac = total > 0 ? Math.min(1, done / total) : 0;
+    const p = Math.min(99, Math.round((base + frac) / n * 100));
+    bar.style.width = p + '%';
+    pctEl.textContent = p + '%';
+    track.setAttribute('aria-valuenow', String(p));
+  }
+
+  function show() {
+    overlay.classList.remove('hidden');
+    overlay.classList.add('flex');
+  }
+  function hide() {
+    overlay.classList.add('hidden');
+    overlay.classList.remove('flex');
+  }
+
+  /* 出任何岔子都退回普通表单提交 —— 那就回到改动前的行为，
+     进度条没了，但报价照算。宁可少个进度条，不能少一次报价。 */
+  function fallback() {
+    hide();
+    busy = false;
+    disable();
+    HTMLFormElement.prototype.submit.call(form);
+  }
+
+  form.addEventListener('submit', async (e) => {
+    if (busy) { e.preventDefault(); return; }
+    busy = true;
+    e.preventDefault();
+    disable();
+    paint(RECALC_STAGES.length ? RECALC_STAGES : []);
+    note.textContent = '正在提交…';
+    note.className = 'text-xs text-gray-400 mt-2';
+    bar.style.width = '0%';
+    pctEl.textContent = '0%';
+    track.setAttribute('aria-valuenow', '0');
+    show();
+
+    const fd = new FormData(form);
+    try {
+      const r = await fetch('/quote', {
+        method: 'POST',
+        body: fd,
+        headers: {Accept: 'application/x-ndjson'},
+      });
+      const ctype = r.headers.get('content-type') || '';
+      if (!r.ok || !ctype.includes('x-ndjson')) { fallback(); return; }
+
+      const doneKeys = [];
+      let cur = null;
+      let plan = RECALC_STAGES;
+
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, {stream: true});
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let ev;
+          try { ev = JSON.parse(line); } catch (_) { continue; }
+
+          if (ev.type === 'plan' && ev.stages && ev.stages.length) {
+            plan = ev.stages;
+            paint(ev.stages);
+          } else if (ev.type === 'step') {
+            // 同一阶段连报多次是「取行情」的 N 项，不是换阶段 ——
+            // 这里判错就会在它还在跑的时候把它记成已完成
+            if (cur && cur !== ev.stage && !doneKeys.includes(cur)) {
+              doneKeys.push(cur);
+              markStage(cur, 'done');     // 打勾。只记进 doneKeys 不打勾，
+                                          // 已完成的台阶和没开始的长得一样
+            }
+            cur = ev.stage;
+            const det = ev.total > 0
+              ? `${ev.done}/${ev.total}${ev.detail ? ' ' + ev.detail : ''}`
+              : (ev.detail || '');
+            markStage(ev.stage, 'run', det);
+            fill(doneKeys, ev.stage, ev.done || 0, ev.total || 0);
+            if (note.textContent === '正在提交…') note.textContent = '';
+          } else if (ev.type === 'done') {
+            doneKeys.length = 0;
+            RECALC_STAGES.forEach(([k]) => doneKeys.push(k));
+            bar.style.width = '100%';
+            pctEl.textContent = '100%';
+            track.setAttribute('aria-valuenow', '100');
+            note.textContent = '';
+            location.href = ev.url;      // 取回的就是刚算好的那一页
+            return;
+          } else if (ev.type === 'error') {
+            note.textContent = '重算没成：' + (ev.msg || '未知错误');
+            note.className = 'text-xs text-red-600 mt-2';
+            fallback();
+            return;
+          }
+        }
+      }
+      fallback();     // 流断了却没说原因：按没算成处理
+    } catch (err) {
+      note.textContent = '';
+      fallback();
+    }
   });
 })();
 

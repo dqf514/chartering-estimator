@@ -7,7 +7,12 @@
 from __future__ import annotations
 
 import json
+import queue
+import secrets
 import sys
+import threading
+import time
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -22,6 +27,7 @@ from fastapi.responses import (
     JSONResponse,
     RedirectResponse,
     Response,
+    StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -32,7 +38,7 @@ from app import auth, db as database, feedback as fbmod, llm_admin, models, pars
 from app.engine import compute
 from app.model import QuirkFixes
 from app.pricing import PricingInput
-from app.quote import build_source_table, rate_sensitivity, run_quote
+from app.quote import QUOTE_STAGES, build_source_table, rate_sensitivity, run_quote
 
 TEMPLATES = ROOT / "app" / "web" / "templates"
 FEEDBACK_DIR = database.DATA_DIR / "feedback"
@@ -901,6 +907,7 @@ def index(request: Request, voyage_id: str = ""):
             vessels=vessels,
             ports=ports,
             cargos=cargos,
+            quote_stages=QUOTE_STAGES,
         ),
     )
 
@@ -984,32 +991,25 @@ def _capacity_warnings(pyd, res) -> list[str]:
     return out
 
 
-@app.post("/quote", response_class=HTMLResponse)
-def post_quote(
-    request: Request,
-    voyage_id: int = Form(...),
-    drop_first_leg: str = Form("0"),
-    dedupe_port_da: str = Form("0"),
-    dedupe_cargo_claim: str = Form("0"),
-    use_curve: str = Form("0"),
-    target_margin: float = Form(8.0),
-    band: float = Form(5.0),
-    fo_price: float = Form(0.0),
-    do_price: float = Form(0.0),
-    persist: str = Form("0"),
-    quote_no: str = Form(""),
-    customer: str = Form(""),
-    valid_until: str = Form(""),
-    with_intel: str = Form("1"),
-):
-    u = _user(request)
-    if u is None:
-        return RedirectResponse("/login", status_code=303)
+class _VoyageGone(Exception):
+    """航线不存在或不属于当前用户。不渲染，也不写历史。"""
 
+
+def _recalc_page(request, u, *, voyage_id, drop_first_leg, dedupe_port_da,
+                 dedupe_cargo_claim, use_curve, target_margin, band,
+                 fo_price, do_price, persist, quote_no, customer, valid_until,
+                 with_intel, progress=None) -> str:
+    """跑一次完整重算并渲染报价单，返回 HTML 字符串。
+
+    普通提交与流式提交走的是**同一个函数**。两条路各写一份的话，
+    数字迟早对不上，而这是报价工具最不能出的错。
+
+    progress 只影响「什么时候报」，不影响算出什么。
+    """
     with database.session_scope() as db:
         target = db.get(models.Voyage, voyage_id)
         if target is None or target.owner_id != u.id:
-            return RedirectResponse("/", status_code=303)
+            raise _VoyageGone()
 
         # 反馈 #10.5：报价试算不应静默改写航线默认值。
         # 只有勾选「保存为航线默认」才把参数写回航线。
@@ -1058,6 +1058,7 @@ def post_quote(
         PricingInput(target_margin_pct=target_margin, band_pct=band),
         with_intel=(with_intel == "1"),
         with_ai=False,   # 同上：AI 分析走按需触发，不卡在表单提交里
+        progress=progress,
     )
 
     quote.warnings.extend(_extra_warnings(pyd, res, target, fixes))
@@ -1069,6 +1070,8 @@ def post_quote(
 
         quote_no = "Q" + datetime.now().strftime("%y%m%d-%H%M%S")
 
+    if progress is not None:
+        progress("save", "", 0, 0)
     with database.session_scope() as db:
         db.add(
             models.Quote(
@@ -1099,8 +1102,9 @@ def post_quote(
         voyages = repo.list_voyages(db, owner_id=u.id)
         tgt = db.get(models.Voyage, voyage_id)
 
-    return templates.TemplateResponse(
-        "quote.html",
+    if progress is not None:
+        progress("render", "", 0, 0)
+    return templates.get_template("quote.html").render(
         _ctx(
             request,
             voyages=voyages,
@@ -1119,6 +1123,7 @@ def post_quote(
             vessels=vessels,
             ports=ports,
             cargos=cargos,
+            quote_stages=QUOTE_STAGES,
             param_state={
                 "target_margin": target_margin,
                 "band": band,
@@ -1130,8 +1135,154 @@ def post_quote(
                 "customer": customer.strip(),
                 "valid_until": valid_until.strip(),
             },
-        ),
+        )
     )
+
+
+# ---------------------------------------------------------------- 重算进度
+#
+# 一次重算要 10 秒上下，冷缓存时更久，而这期间页面是完全冻住的。
+# 进度得是真进度 —— 拿计时器编一条会走的进度条，比没有进度条更坏：
+# 它会在算完很久之后还在「取行情」，或者在真正卡住时显示 99%。
+#
+# 所以走流式：重算放在线程里跑，进度事件从队列推出来。
+# 最后一段不是 HTML 而是**一次性取页的 token** —— 页面字节与普通提交
+# 完全同一份渲染结果，不做第二次计算，也不存在「两条路两个数」。
+
+_FINAL_TTL = 300.0        # 秒。够点一次跳转，不够被人反复刷
+_FINAL_MAX = 16           # 一页报价单百来 KB，最多攒这么多
+_final_lock = threading.Lock()
+_final_results: "OrderedDict[str, tuple[int, str, float]]" = OrderedDict()
+
+
+def _put_final(user_id: int, html: str) -> str:
+    token = secrets.token_urlsafe(24)
+    now = time.time()
+    with _final_lock:
+        for k in [k for k, (_, _, ts) in _final_results.items() if now - ts > _FINAL_TTL]:
+            _final_results.pop(k, None)
+        while len(_final_results) >= _FINAL_MAX:
+            _final_results.popitem(last=False)
+        _final_results[token] = (user_id, html, now)
+    return token
+
+
+def _nd(obj: dict) -> str:
+    return json.dumps(obj, ensure_ascii=False) + "\n"
+
+
+def _recalc_stream(request, u, **kw):
+    """把 _recalc_page 拆成「进度事件…最后给一个取页 token」。
+
+    重算放在工作线程里跑，好让进度边算边推。那个线程只从 request 里
+    **读**两样东西：会话里的用户 id（已签名的 cookie 解出来的内存字典）
+    和 URL 路径；数据库一律自己开会话。没有跨线程写。
+
+    用户中途关掉页面：流断了，但工作线程仍会把这次报价算完并记进历史 ——
+    那一次确实算过，历史该有。不假装它没发生。
+    """
+    q: "queue.Queue" = queue.Queue()
+
+    def progress(stage, detail, done, total):
+        q.put(("step", stage, detail, done, total))
+
+    box: dict = {}
+
+    def work():
+        try:
+            box["html"] = _recalc_page(request, u, progress=progress, **kw)
+        except _VoyageGone:
+            box["gone"] = True
+        except BaseException as e:  # noqa: BLE001  错误要如实报出去
+            box["err"] = f"{type(e).__name__}: {e}"
+        finally:
+            q.put(("end", "", "", 0, 0))
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def gen():
+        # 阶段清单先发一帧，前端照它把台阶画出来
+        yield _nd({"type": "plan", "stages": [list(s) for s in QUOTE_STAGES]})
+        while True:
+            try:
+                kind, stage, detail, done, total = q.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            if kind == "end":
+                break
+            yield _nd({"type": "step", "stage": stage, "detail": detail,
+                       "done": done, "total": total})
+        if box.get("gone"):
+            yield _nd({"type": "error", "msg": "航线不存在"})
+            return
+        if "err" in box:
+            yield _nd({"type": "error", "msg": box["err"]})
+            return
+        yield _nd({"type": "done",
+                   "url": f"/quote/final/{_put_final(u.id, box['html'])}"
+                          f"?voyage_id={kw['voyage_id']}"})
+
+    return StreamingResponse(gen(), media_type="application/x-ndjson")
+
+
+@app.post("/quote", response_class=HTMLResponse)
+def post_quote(
+    request: Request,
+    voyage_id: int = Form(...),
+    drop_first_leg: str = Form("0"),
+    dedupe_port_da: str = Form("0"),
+    dedupe_cargo_claim: str = Form("0"),
+    use_curve: str = Form("0"),
+    target_margin: float = Form(8.0),
+    band: float = Form(5.0),
+    fo_price: float = Form(0.0),
+    do_price: float = Form(0.0),
+    persist: str = Form("0"),
+    quote_no: str = Form(""),
+    customer: str = Form(""),
+    valid_until: str = Form(""),
+    with_intel: str = Form("1"),
+):
+    u = _user(request)
+    if u is None:
+        return RedirectResponse("/login", status_code=303)
+
+    kw = dict(
+        voyage_id=voyage_id, drop_first_leg=drop_first_leg,
+        dedupe_port_da=dedupe_port_da, dedupe_cargo_claim=dedupe_cargo_claim,
+        use_curve=use_curve, target_margin=target_margin, band=band,
+        fo_price=fo_price, do_price=do_price, persist=persist,
+        quote_no=quote_no, customer=customer, valid_until=valid_until,
+        with_intel=with_intel,
+    )
+
+    # 前端带这个 Accept 才流式；普通表单提交照旧一次出整页，
+    # 没 JS 也一样能用
+    if "application/x-ndjson" not in request.headers.get("accept", ""):
+        try:
+            return HTMLResponse(_recalc_page(request, u, progress=None, **kw))
+        except _VoyageGone:
+            return RedirectResponse("/", status_code=303)
+    return _recalc_stream(request, u, **kw)
+
+
+@app.get("/quote/final/{token}", response_class=HTMLResponse)
+def quote_final(request: Request, token: str, voyage_id: int = 0):
+    """取回刚算好的那一页。一次性：读过就没了。
+
+    过期或已被读过就退回工作台 —— 那条航线的数据还在，重新算一次就是。
+    """
+    u = _user(request)
+    if u is None:
+        return RedirectResponse("/login", status_code=303)
+    html = None
+    with _final_lock:
+        hit = _final_results.pop(token, None)
+        if hit and hit[0] == u.id and time.time() - hit[2] <= _FINAL_TTL:
+            html = hit[1]
+    if html is None:
+        return RedirectResponse(f"/?voyage_id={voyage_id}", status_code=303)
+    return HTMLResponse(html)
 
 
 @app.get("/quote/export")

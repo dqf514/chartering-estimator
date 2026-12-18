@@ -9,10 +9,11 @@
 """
 from __future__ import annotations
 
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Optional
+from typing import Callable, Optional
 
 from .engine import VoyageResult, compute
 from .model import Provenance, QuirkFixes, SourceNote, Voyage
@@ -21,6 +22,29 @@ from .intel import bunkers as bk
 from .intel import calendar as cal
 from .intel import risk as wk
 from .intel import ai_fallback as ai
+
+
+# ---------------------------------------------------------------- 进度
+#
+# 一次完整报价要 10 秒上下，断网或冷缓存时更久 —— 期间页面是完全冻住的，
+# 只有一个「重算中…」，看不出是在等网络还是在算数。这里给出**真实的**阶段，
+# 由 server 推给页面。
+#
+# 阶段表放在这里而不是模板里：前端那份清单是从这里渲染出来的，
+# 两边各写一份迟早对不上，进度条就会走到一半没台阶了。
+QUOTE_STAGES: tuple[tuple[str, str], ...] = (
+    ("saved", "保存参数 · 读入航线"),
+    ("intel", "取行情与油价"),
+    ("legs", "算航段与油耗"),
+    ("bunker", "套用实测油价重算"),
+    ("price", "定报价（盈亏平衡 / 建议价）"),
+    ("save", "存报价历史"),
+    ("render", "渲染报价单"),
+)
+
+# progress(stage_key, detail, done, total)。done/total 只在这一阶段有
+# 子步骤时才有意义（取行情是 N 项），其余传 (0, 0)。
+ProgressFn = Callable[[str, str, int, int], None]
 
 
 @dataclass
@@ -52,6 +76,7 @@ def collect_intel(
     start: Optional[date] = None,
     *,
     allow_stale: bool = False,
+    progress: Optional[ProgressFn] = None,
 ) -> Intel:
     """抓取所有能自动抓的数据。
 
@@ -61,6 +86,10 @@ def collect_intel(
     allow_stale=True 时（首屏渲染）：缓存过期也先用旧值，不联网等待，
     断网/慢网不会卡住页面；显式点「重算」「刷新」时才真正联网。
     失败的任务会记进结果清单（缺口可见），不再静默吞掉。
+
+    progress 报的是**真正完成了几项**，不是提交顺序走到第几项：
+    慢的那个源（冷缓存的油价能到一分多钟）排在最前面时，
+    按提交顺序报进度会一动不动地卡在 1/N。
     """
     intel = Intel()
     start = start or v.start_date
@@ -69,36 +98,53 @@ def collect_intel(
     # 加油港：从油价配置里取港口名
     bunker_ports = [name for name, _ in v.bunkers.fo_stops if name]
 
+    jobs: list[tuple[str, object]] = []
+
+    def add(label: str, fn):
+        jobs.append((label, fn))
+
+    add("布伦特原油", lambda: bk.fetch_brent(allow_stale=allow_stale))
+    add("BDI 指数", lambda: bk.fetch_bdi(allow_stale=allow_stale))
+
+    # 加油港油价（通常只有少数枢纽港能抓到）
+    for bp in dict.fromkeys(bunker_ports):
+        add(f"油价 @{bp}", lambda bp=bp: bk.fetch_bunker_price(bp, allow_stale=allow_stale))
+
+    add(
+        "假期冲突",
+        lambda: cal.holiday_conflict(ports, start, 90, allow_stale=allow_stale),
+    )
+
+    # 主要港口的海况（最多 4 个，避免超出免费配额）
+    for p in list(dict.fromkeys(ports))[:4]:
+        add(f"海况 @{p}", lambda p=p: wk.fetch_wave_height(p, 3, allow_stale=allow_stale))
+
+    # 季节因素（静态规则表）
+    for p in list(dict.fromkeys(ports))[:3]:
+        add(f"季节因素 @{p}", lambda p=p: wk.fetch_season(p, start))
+
+    total = len(jobs)
+    done_box = [0]
+    lock = threading.Lock()
+
+    def tick(label: str) -> None:
+        if progress is None:
+            return
+        with lock:
+            done_box[0] += 1
+            n = done_box[0]
+        progress("intel", label, n, total)
+
     tasks: list[tuple[str, object]] = []
     with ThreadPoolExecutor(max_workers=6) as ex:
-        def submit(label: str, fn):
-            tasks.append((label, ex.submit(fn)))
-
-        submit("布伦特原油", lambda: bk.fetch_brent(allow_stale=allow_stale))
-        submit("BDI 指数", lambda: bk.fetch_bdi(allow_stale=allow_stale))
-
-        # 加油港油价（通常只有少数枢纽港能抓到）
-        for bp in dict.fromkeys(bunker_ports):
-            submit(
-                f"油价 @{bp}",
-                lambda bp=bp: bk.fetch_bunker_price(bp, allow_stale=allow_stale),
-            )
-
-        submit(
-            "假期冲突",
-            lambda: cal.holiday_conflict(ports, start, 90, allow_stale=allow_stale),
-        )
-
-        # 主要港口的海况（最多 4 个，避免超出免费配额）
-        for p in list(dict.fromkeys(ports))[:4]:
-            submit(
-                f"海况 @{p}",
-                lambda p=p: wk.fetch_wave_height(p, 3, allow_stale=allow_stale),
-            )
-
-        # 季节因素（静态规则表）
-        for p in list(dict.fromkeys(ports))[:3]:
-            submit(f"季节因素 @{p}", lambda p=p: wk.fetch_season(p, start))
+        for label, fn in jobs:
+            def _run(label=label, fn=fn):
+                try:
+                    return fn()
+                finally:
+                    # 失败也要报：进度条停住比报错更难查
+                    tick(label)
+            tasks.append((label, ex.submit(_run)))
 
         for label, fut in tasks:
             try:
@@ -134,28 +180,42 @@ def run_quote(
     with_ai: bool = True,
     intel_stale: bool = False,
     db=None,
+    progress: Optional[ProgressFn] = None,
 ) -> tuple[VoyageResult, Quote, Intel]:
     """一次完整报价。
 
     db：数据库会话，用于读取「设置」页配置的 LLM 条目。
     不传则 AI 分析退回旧的 .env 单端点配置。
     intel_stale：首屏渲染用 True —— 缓存过期也先出数，不联网干等。
+    progress：见 QUOTE_STAGES。阶段名照发，「取行情」这一阶段内部会
+    再按项报 done/total。不传就什么都不报（首屏与自动重算都走这条）。
     """
     fixes = fixes or QuirkFixes.all_off()
     pin = PricingInput() if pin is None else pin
 
-    intel = collect_intel(v, allow_stale=intel_stale) if with_intel else Intel()
+    def tick(stage: str, detail: str = "") -> None:
+        if progress is not None:
+            progress(stage, detail, 0, 0)
 
+    tick("saved")
+    intel = collect_intel(v, allow_stale=intel_stale, progress=progress) \
+        if with_intel else Intel()
+    if not with_intel:
+        tick("intel", "不取数")
+
+    tick("legs")
     res = compute(v, fixes)
 
     # 把实测油价喂回引擎：如果抓到了加油港实测价，用它替换默认价
     if with_intel:
         applied = _apply_fetched_bunker(v, intel)
         if applied:
+            tick("bunker")
             res = compute(v, fixes)   # 油价变了，重算
 
     # 报价先算（纯数学，很快），这样 AI 分析能拿到真实的盈亏平衡价 ——
     # 否则传给它的是 0，模型会把「成本参数没读入」当成异常报出来。
+    tick("price")
     quote = compute_quote(
         res, pin, voyage_days=res.total_days, cargo_lines=v.cargo_lines
     )

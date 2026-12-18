@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import re
 from sqlalchemy import select
+
+from app.quote import QUOTE_STAGES
 import shutil
 import sys
 import tempfile
@@ -725,6 +727,130 @@ def test_workbench_panes():
     check("窗格样式只限 screen", "@media screen and (min-width: 1280px)" in base)
 
 
+def test_recalc_progress():
+    """重算走流式：阶段是真报的，且最终那一页与普通提交完全同一份。
+
+    两条路必须是同一份渲染。报价数字若有两个来源，改了一边另一边悄悄
+    不对，是这个工具最不能出的错 —— 所以这里逐字比对，只放过
+    「报价历史」那一块：两次提交各自写了一条历史，行本来就会错位一行。
+    """
+    print("\n[重算进度]")
+    from fastapi.testclient import TestClient
+
+    from app import auth, db as database, models, repo
+    from app.web.server import app
+
+    database.init_db()
+    PW = "pw123456"
+    with database.session_scope() as db:
+        u = auth.get_user(db, "prog_u") or auth.create_user(db, "prog_u", PW)
+        v = repo.create_voyage(db, name="进度核对", owner_id=u.id)
+        db.add(models.PortCall(voyage_id=v.id, sort_order=0, name="测试港A", kind="LDG"))
+        db.flush()
+        vid = v.id
+
+    FORM = {
+        "voyage_id": str(vid), "drop_first_leg": "0", "dedupe_port_da": "0",
+        "dedupe_cargo_claim": "0", "use_curve": "0", "target_margin": "8",
+        "band": "5", "fo_price": "0", "do_price": "0", "persist": "0",
+        "quote_no": "FIXED-NO", "customer": "", "valid_until": "",
+        "with_intel": "0",          # 不联网：测试不该依赖外网
+    }
+
+    with TestClient(app) as c:
+        c.post("/login", data={"username": "prog_u", "password": PW},
+               follow_redirects=False)
+
+        plain = c.post("/quote", data=FORM, headers={"Accept": "text/html"})
+        check("普通提交 → 200 HTML",
+              plain.status_code == 200 and "text/html" in plain.headers["content-type"],
+              str(plain.status_code))
+
+        r = c.post("/quote", data=FORM, headers={"Accept": "application/x-ndjson"})
+        check("流式提交 → x-ndjson",
+              "x-ndjson" in r.headers.get("content-type", ""),
+              r.headers.get("content-type", ""))
+
+        events = [json.loads(l) for l in r.text.splitlines() if l.strip()]
+        kinds = [e["type"] for e in events]
+        check("先给阶段清单", kinds[0] == "plan", str(kinds[:2]))
+        check("清单里有台阶", events[0]["stages"] and len(events[0]["stages"]) >= 3)
+        check("中间有进度事件", "step" in kinds, str(kinds[:6]))
+        check("以 done 收尾", kinds[-1] == "done", str(kinds[-1]))
+        check("阶段顺序与 QUOTE_STAGES 一致",
+              [s[0] for s in events[0]["stages"]]
+              == [k for k, _ in QUOTE_STAGES],
+              str([s[0] for s in events[0]["stages"]]))
+        # 阶段清单只有一处来源，前端抄一份就会在服务端加阶段后走空
+        check("页面里的台阶清单与服务端同源",
+              all(k in plain.text for k, _ in QUOTE_STAGES))
+
+        url = events[-1]["url"]
+        streamed = c.get(url)
+        check("取页 token → 200", streamed.status_code == 200, str(streamed.status_code))
+        # 再读一次就没了。TestClient 默认跟着跳转，303 会变成 200，
+        # 得关掉才看得出它到底退没退回工作台
+        again = c.get(url, follow_redirects=False)
+        check("token 是一次性的",
+              again.status_code == 303, str(again.status_code))
+
+        # 只比到报价历史之前：两次提交各写一条历史，行必然错位
+        cut = "我的报价历史"
+        a = plain.text.split(cut)[0]
+        b = streamed.text.split(cut)[0]
+        check("两条路给同一页（报价历史之前逐字相同）", a == b,
+              f"{len(a)} vs {len(b)} 字节")
+
+    with database.session_scope() as db:
+        db.delete(db.get(models.Voyage, vid))
+        db.delete(auth.get_user(db, "prog_u"))
+
+
+def test_recalc_no_stream_fallback():
+    """没带 ndjson 的 Accept 就走老路：整页 HTML，不写片段。
+
+    没有 JS 的浏览器、以及任何直连 /quote 的调用都得照旧能用。
+    """
+    print("\n[重算兼容]")
+    from fastapi.testclient import TestClient
+
+    from app import auth, db as database, models, repo
+    from app.web.server import app
+
+    database.init_db()
+    PW = "pw123456"
+    with database.session_scope() as db:
+        u = auth.get_user(db, "prog_u2") or auth.create_user(db, "prog_u2", PW)
+        v = repo.create_voyage(db, name="兼容核对", owner_id=u.id)
+        db.add(models.PortCall(voyage_id=v.id, sort_order=0, name="测试港A", kind="LDG"))
+        db.flush()
+        vid = v.id
+
+    with TestClient(app) as c:
+        c.post("/login", data={"username": "prog_u2", "password": PW},
+               follow_redirects=False)
+        r = c.post("/quote", data={"voyage_id": str(vid), "with_intel": "0",
+                                   "quote_no": "FB-1"})
+        check("普通表单提交 → 200", r.status_code == 200, str(r.status_code))
+        check("返回的是整页不是 ndjson",
+              "x-ndjson" not in r.headers.get("content-type", "")
+              and "<html" in r.text.lower())
+        check("历史确实写了一条",
+              "FB-1" in r.text)
+
+        # 别人的航线不能靠 token 偷看
+        r2 = c.get(f"/quote/final/不存在的token?voyage_id={vid}",
+                   follow_redirects=False)
+        check("无效 token → 退回工作台", r2.status_code == 303, str(r2.status_code))
+        check("退回的是那条航线", f"voyage_id={vid}" in r2.headers.get("location", ""),
+              r2.headers.get("location", ""))
+
+    with database.session_scope() as db:
+        db.query(models.Quote).filter_by(voyage_id=vid).delete()
+        db.delete(db.get(models.Voyage, vid))
+        db.delete(auth.get_user(db, "prog_u2"))
+
+
 def main() -> int:
     print("=" * 70)
     print("反馈整改冒烟测试")
@@ -742,6 +868,8 @@ def main() -> int:
         test_template_markers()
         test_alerts_docked()
         test_workbench_panes()
+        test_recalc_progress()
+        test_recalc_no_stream_fallback()
         test_quote_export()
         test_per_day_equivalent()
         test_numfmt()
