@@ -196,6 +196,17 @@
     return row;
   }
 
+  /* 采纳船队记录里的航距。
+     只是把数填进输入框 —— 填进去之后走的是同一条自动保存路径，
+     不做任何特殊处理，也不覆盖用户已经输好的值。 */
+  window.adoptDistance = function (btn) {
+    const input = btn.parentElement.querySelector('input[data-f="distance_nm"]');
+    if (!input || input.value !== '') return;   // 已经自己输过就别动
+    input.value = btn.textContent.trim();
+    dirty = true;
+    window.queueSave();
+  };
+
   window.addCargo = function () { addRow('cargo-body', 'tpl-cargo'); window.queueSave(); };
   window.delCargo = function (btn) {
     btn.closest('tr').remove();

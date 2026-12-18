@@ -488,6 +488,43 @@ def _apply_voyage_payload(db, v: models.Voyage, data: dict, *,
     # 直接丢掉，全部变回 None，而且不报错。
     db.flush()
     db.expire_all()
+
+    # 把这条航线上填过的航距攒进船队数据源。只补空不覆盖 ——
+    # 让每条航线都能改写已有记录的话，两条航线各存一个值就会来回打架。
+    #
+    # 注意这跟 register_master 是两回事：那个管「要不要把输入框里的名字
+    # 登记成新港口」（半截的名字会污染共享主数据），而航距是用户主动填的数，
+    # 该收。之前把收集挂在那个开关上，自动保存永远收不到东西。
+    try:
+        from datetime import datetime as _dt
+
+        known_ports = {
+            p.name.strip().lower() for p in db.scalars(select(models.Port))
+        }
+        legs = []
+        prev = (v.start_port or "").strip()
+        if not prev or prev.upper() == "ST":
+            prev = next((c.load_port for c in v.cargo_lines if c.load_port), "")
+        for pc in v.port_calls:
+            nm = pc.distance_nm or 0
+            # 两端都已经是主数据里的港口才收 —— 否则「Sin」打到一半
+            # 存下来的就是一条谁都认不出的记录
+            if (prev and pc.name and nm > 0
+                    # 自己到自己没有意义 —— 起始港与第一个挂靠港同名时
+                    # 会凑出这种对，攒进表里只会是一堆查不出用的记录
+                    and prev.strip().lower() != pc.name.strip().lower()
+                    and prev.strip().lower() in known_ports
+                    and pc.name.strip().lower() in known_ports):
+                legs.append({"from": prev, "to": pc.name, "nm": nm})
+            prev = pc.name or prev
+        repo.remember_distances(
+            db, legs,
+            source=f"航线「{v.name}」{_dt.now().strftime('%Y-%m')}",
+        )
+    except Exception:  # noqa: BLE001
+        # 攒数据失败不该连累保存本身
+        pass
+
     v.rev = (v.rev or 0) + 1
     db.flush()
     return v.rev
@@ -624,12 +661,15 @@ def _port_coords(db) -> dict:
     }
 
 
-def _leg_hints(v_orm, coords: dict) -> list[dict]:
-    """每一段挂靠的**直线距离下限**，用来核对手工填的航距。
+def _leg_hints(v_orm, coords: dict, db) -> list[dict]:
+    """每一段挂靠的航距提示。
 
-    只给下限，不给航距 —— 见 app/routing.py 的说明：真实航程要绕海岸与
-    海峡，直线段模型算不对。但下限是可靠的：真实航程只会更长，
-    填进去的数若比直线距离还小，那是物理上不可能的，值得当场指出来。
+    优先级：
+      1. 船队数据源里已有的数（port_distances）—— 带来源，可一键采纳
+      2. 两点直线距离 —— 只是**下限**，真实航程要绕海岸与海峡，只会更长
+
+    没有航距数据库可用（免费的是 AIS 轨迹与海岸线这些原料，不是答案），
+    所以船队自己填过的数就是最靠谱的数据源。见 app/models.PortDistance。
     """
     from app import routing
 
@@ -642,11 +682,21 @@ def _leg_hints(v_orm, coords: dict) -> list[dict]:
     if not prev_name or prev_name.upper() == "ST":
         prev_name = next((c.load_port for c in v_orm.cargo_lines if c.load_port), "")
 
+    # 先把这一段段要查的港口对凑齐，一次查完
+    names = [prev_name] + [(pc.name or "") for pc in order]
+    pairs = [(names[i], names[i + 1]) for i in range(len(order))]
+    known = repo.lookup_distances(pairs, db)
+
     hints = []
-    for pc in order:
+    for i, pc in enumerate(order):
         a, b = coord(prev_name), coord(pc.name)
+        rec = known.get(repo.distance_pair_key(prev_name, pc.name))
         if a is None or b is None:
-            hints.append(None)
+            # 没坐标就没有下限，但船队记录过的数照样能用
+            hints.append({
+                "nm": None, "from": prev_name or "—", "detour": False,
+                "known": rec,
+            } if rec else None)
         else:
             blocked, frac = routing.leg_blocked(a, b)
             hints.append({
@@ -654,6 +704,7 @@ def _leg_hints(v_orm, coords: dict) -> list[dict]:
                 "from": prev_name or "—",
                 # 直线本身穿大陆：说明这条腿必须绕，实际航程会明显更长
                 "detour": blocked and frac > 0.3,
+                "known": rec,
             })
         prev_name = pc.name or prev_name
     return hints
@@ -778,7 +829,7 @@ def index(request: Request, voyage_id: str = ""):
         # 可编辑表格的初值必须在会话内取（出了会话就脱离实例）
         edit_rows = _edit_rows(target)
         route = _route_points(target, db)
-        leg_hints = _leg_hints(target, _port_coords(db))
+        leg_hints = _leg_hints(target, _port_coords(db), db)
         vessels = list(db.scalars(
             select(models.Vessel)
             .where(models.Vessel.is_archived.is_(False))
@@ -956,7 +1007,7 @@ def post_quote(
         pyd = repo.voyage_to_pydantic(target, db)
         edit_rows = _edit_rows(target)
         route = _route_points(target, db)
-        leg_hints = _leg_hints(target, _port_coords(db))
+        leg_hints = _leg_hints(target, _port_coords(db), db)
         vessels = list(db.scalars(
             select(models.Vessel)
             .where(models.Vessel.is_archived.is_(False))

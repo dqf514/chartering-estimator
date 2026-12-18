@@ -449,6 +449,58 @@ def _autofill_port_coords(row) -> None:
         pass
 
 
+def distance_pair_key(a: str, b: str) -> str:
+    """无向对的键：排序后拼接。来回程共用一条记录。"""
+    x = (a or "").strip()
+    y = (b or "").strip()
+    return "|".join(sorted([x.lower(), y.lower()]))
+
+
+def lookup_distances(pairs: list[tuple[str, str]], db: Session) -> dict[str, dict]:
+    """批量查这些港口对的已知航距。返回 {pair_key: {...}}。"""
+    if not pairs:
+        return {}
+    keys = [distance_pair_key(a, b) for a, b in pairs]
+    rows = list(db.scalars(
+        select(models.PortDistance).where(models.PortDistance.pair_key.in_(keys))
+    ))
+    return {
+        r.pair_key: {
+            "nm": r.nm, "via": r.via or "", "source": r.source or "",
+            "remark": r.remark or "", "updated_at": (r.updated_at or "")[:10],
+        }
+        for r in rows
+    }
+
+
+def remember_distances(db: Session, legs: list[dict], *, source: str) -> int:
+    """把这条航线上填过的航距记进船队数据源。
+
+    **只补空，不覆盖**。已有记录说明别人（或更早的航线）已经定过这个数；
+    让每条航线都能改写它的话，两条航线各存一个值就会来回打架，
+    最后谁也不知道哪个对。要改请在主数据页改。
+
+    返回新增条数。
+    """
+    added = 0
+    for leg in legs:
+        a, b = leg.get("from", ""), leg.get("to", "")
+        nm = leg.get("nm") or 0
+        if not a or not b or nm <= 0:
+            continue
+        key = distance_pair_key(a, b)
+        if db.scalar(select(models.PortDistance).where(models.PortDistance.pair_key == key)):
+            continue
+        db.add(models.PortDistance(
+            pair_key=key, port_a=a.strip(), port_b=b.strip(),
+            nm=float(nm), source=source,
+        ))
+        added += 1
+    if added:
+        db.flush()
+    return added
+
+
 def _f(v, default: float = 0.0) -> float:
     try:
         if v is None or v == "":

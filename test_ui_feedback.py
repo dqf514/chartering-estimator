@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+from sqlalchemy import select
 import shutil
 import sys
 import tempfile
@@ -527,6 +528,62 @@ def test_distance_floor():
     check("太平洋中部是海", not routing.is_land(0.0, -150.0))
 
 
+def test_distance_memory():
+    """填过一次就该成为数据源 —— 以及它不能污染主数据。"""
+    print("\n[航距记忆]")
+    from app import auth, db as database, models, repo
+
+    database.init_db()
+    with database.session_scope() as db:
+        if auth.get_user(db, "dist_u") is None:
+            auth.create_user(db, "dist_u", "pw123456")
+        u = auth.get_user(db, "dist_u")
+        v = repo.create_voyage(db, name="航距记忆", owner_id=u.id)
+
+    # 无向对：同一对港口，正反两个方向必须落到同一条记录
+    k1 = repo.distance_pair_key("测试港甲", "测试港乙")
+    k2 = repo.distance_pair_key("测试港乙", "测试港甲")
+    check("港口对与方向无关", k1 == k2, f"{k1} vs {k2}")
+    # 大小写与首尾空格不该分裂出第二条
+    k3 = repo.distance_pair_key("  Test Port A ", "TEST PORT B")
+    k4 = repo.distance_pair_key("test port b", "Test Port A")
+    check("大小写与空格不分裂记录", k3 == k4, f"{k3} vs {k4}")
+
+    with database.session_scope() as db:
+        v = db.get(models.Voyage, next(
+            x.id for x in db.scalars(select(models.Voyage)) if x.name == "航距记忆"))
+        added = repo.remember_distances(
+            db, [{"from": "测试港A", "to": "测试港B", "nm": 4200.0}],
+            source="测试航线",
+        )
+        check("首次记录写入", added == 1, f"added={added}")
+        # 再来一次不该产生第二条，也不该改写
+        added2 = repo.remember_distances(
+            db, [{"from": "测试港B", "to": "测试港A", "nm": 9999.0}],
+            source="另一条航线",
+        )
+        check("重复记录不覆盖", added2 == 0, f"added2={added2}")
+        rows = list(db.scalars(select(models.PortDistance)))
+        check("只有一条", len(rows) == 1, str(len(rows)))
+        check("保留原值与原来源",
+              rows[0].nm == 4200.0 and rows[0].source == "测试航线",
+              f"{rows[0].nm} / {rows[0].source}")
+        got = repo.lookup_distances([("Onne", "测试港A")], db)
+        check("查不到不存在的对", not got)
+
+    with database.session_scope() as db:
+        v = db.get(models.Voyage, next(
+            x.id for x in db.scalars(select(models.Voyage)) if x.name == "航距记忆"))
+        if v:
+            db.delete(v)
+        for r in db.scalars(select(models.PortDistance)):
+            if r.port_a.startswith("测试港") or r.port_b.startswith("测试港"):
+                db.delete(r)
+        uu = auth.get_user(db, "dist_u")
+        if uu:
+            db.delete(uu)
+
+
 def main() -> int:
     print("=" * 70)
     print("反馈整改冒烟测试")
@@ -548,6 +605,7 @@ def main() -> int:
         test_recalc_submits()
         test_saves_before_recalc_see_fresh_rows()
         test_distance_floor()
+        test_distance_memory()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

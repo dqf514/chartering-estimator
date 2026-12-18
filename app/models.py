@@ -137,6 +137,40 @@ class CargoType(Base):
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class PortDistance(Base):
+    """港口之间的航距 —— 填过一次就成了船队自己的数据源。
+
+    没有免费的港口间航距数据库（免费的是 AIS 轨迹与海岸线这些原料，
+    不是答案），但船队跑的是固定几条线，几十对港口填一遍就够用。
+    这个表就是把大家已经填过的数攒下来。
+
+    存的是**无向对**（pair_key 用排序后的两个名字拼）：来回程航距基本
+    一致，存两个方向只会让表翻倍、还容易自相矛盾。
+
+    来源必须记清楚 —— 这是别人填的经验值，不是算出来的。
+    没有出处的距离表，过半年没人敢用。
+    """
+
+    __tablename__ = "port_distances"
+    __table_args__ = (UniqueConstraint("pair_key", name="uq_port_distances_pair"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # 排序后的 "名A|名B"，与方向无关
+    pair_key: Mapped[str] = mapped_column(String(256), index=True)
+    port_a: Mapped[str] = mapped_column(String(128))
+    port_b: Mapped[str] = mapped_column(String(128))
+
+    nm: Mapped[float] = mapped_column(Float, default=0.0)
+    # 走了哪条路：苏伊士 / 好望角 / 巴拿马 …… 同两个港口不同走法差几千海里
+    via: Mapped[str] = mapped_column(String(64), default="")
+    # 这个数怎么来的：手填 / 从某条航线带过来 / 外部资料
+    source: Mapped[str] = mapped_column(String(128), default="")
+    remark: Mapped[str] = mapped_column(Text, default="")
+
+    created_at: Mapped[str] = mapped_column(String(32), default=_now)
+    updated_at: Mapped[str] = mapped_column(String(32), default=_now)
+
+
 class NaviCostTemplate(Base):
     """航次使费默认值（对应 Excel N47..N57）。"""
 
