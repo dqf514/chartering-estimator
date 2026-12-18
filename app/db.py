@@ -91,6 +91,9 @@ SCHEMA_UPDATES: dict[str, dict[str, str]] = {
     "cargo_types": {
         "is_archived": "BOOLEAN DEFAULT 0",
     },
+    "port_distances": {
+        "is_archived": "BOOLEAN DEFAULT 0",
+    },
     "port_calls": {
         # 反馈 #7：作业天数覆盖（NULL = 引擎按货量/装卸率自动算）
         "workg_override": "FLOAT",

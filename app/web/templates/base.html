@@ -657,9 +657,22 @@ const MASTER_SCHEMA = {
     ['name','货种名','text'], ['default_freight','常用运价','number'],
     ['default_comm','常用佣金','number'], ['wm_factor','计费吨系数','number'],
     ['remark','备注','text']
+  ],
+  distances: [
+    ['port_a','起始港','text'], ['port_b','到达港','text'],
+    ['nm','航距(nm)','number'], ['via','经（苏伊士/好望角…）','text'],
+    ['source','来源','text'], ['remark','备注','text']
   ]
 };
-const MASTER_TITLE = {ports:'港口', vessels:'船舶', cargos:'货种'};
+const MASTER_TITLE = {ports:'港口', vessels:'船舶', cargos:'货种', distances:'航距'};
+
+// 各 tab 的必填项。以前一刀切要求 vals.name，航距表没有 name 字段，
+// 于是点「新增」什么都不会发生 —— 既不报错也不保存。
+const MASTER_REQUIRED = {
+  ports: [['name', '港口名']], vessels: [['name', '船名']],
+  cargos: [['name', '货种名']],
+  distances: [['port_a', '起始港'], ['port_b', '到达港']],
+};
 
 const SIDEBAR_DATA = {
   ports: [{% for p in (sidebar.ports if sidebar else []) %}
@@ -727,7 +740,10 @@ function saveMaster(tab, id) {
     const raw = document.getElementById('mf-' + k).value.trim();
     vals[k] = type === 'number' ? (raw === '' ? null : +raw) : raw;
   }
-  if (!vals.name) { alert('名称不能为空'); return; }
+  const req = MASTER_REQUIRED[tab] || [['name', '名称']];
+  for (const [k, label] of req) {
+    if (!vals[k]) { alert(label + '不能为空'); return; }
+  }
 
   const form = document.createElement('form');
   form.method = 'post';

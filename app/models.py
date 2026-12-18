@@ -167,6 +167,8 @@ class PortDistance(Base):
     source: Mapped[str] = mapped_column(String(128), default="")
     remark: Mapped[str] = mapped_column(Text, default="")
 
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
+
     created_at: Mapped[str] = mapped_column(String(32), default=_now)
     updated_at: Mapped[str] = mapped_column(String(32), default=_now)
 

@@ -22,7 +22,7 @@
 </p>
 
 <div class="flex gap-1 border-b border-gray-200 mb-4 overflow-x-auto">
-  {% for key, label in [('vessels','船舶'), ('ports','港口'), ('cargos','货种'), ('navi','使费与租金')] %}
+  {% for key, label in [('vessels','船舶'), ('ports','港口'), ('cargos','货种'), ('distances','航距'), ('navi','使费与租金')] %}
   <button type="button" onclick="location.href='/master?tab={{ key }}'"
     class="tab-btn px-4 py-2 text-sm font-medium whitespace-nowrap border-b-2 transition-colors
            {{ 'border-blue-600 text-blue-700' if tab == key else 'border-transparent text-gray-500 hover:text-gray-700' }}">
@@ -51,12 +51,17 @@
     ('name','货种名','text'), ('default_freight','常用运价','number'),
     ('default_comm','常用佣金','number'), ('wm_factor','计费吨系数','number'),
     ('remark','备注','text')
+  ],
+  'distances': [
+    ('port_a','起始港','text'), ('port_b','到达港','text'),
+    ('nm','航距(nm)','number'), ('via','经','text'),
+    ('source','来源','text'), ('remark','备注','text')
   ]
 }[tab] %}
 
 <div class="card">
   <div class="flex items-center justify-between mb-3">
-    <div class="section-title mb-0">{{ dict(vessels='船舶', ports='港口', cargos='货种')[tab] }}</div>
+    <div class="section-title mb-0">{{ dict(vessels='船舶', ports='港口', cargos='货种', distances='航距')[tab] }}</div>
     <div class="flex items-center gap-2">
       {% if tab == 'ports' %}
       <button type="button" class="btn-ghost btn-sm" id="geocode-btn"
@@ -96,7 +101,7 @@
         {% if not r.is_archived %}
         <button class="btn-primary btn-sm flex-1" type="button"
                 onclick="saveInline('{{ tab }}',{{ r.id }},this)">保存</button>
-        <button class="btn-bare" type="button" title="归档" aria-label="归档{{ r.name }}"
+        <button class="btn-bare" type="button" title="归档" aria-label="归档{{ r.name if r.name is defined else (r.port_a ~ '→' ~ r.port_b) }}"
                 onclick="confirmArchive('{{ tab }}',{{ r.id }})"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></svg></button>
         {% else %}
         <form method="post" action="/master/{{ tab }}/{{ r.id }}/restore" class="inline">

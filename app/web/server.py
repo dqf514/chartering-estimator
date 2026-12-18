@@ -1528,6 +1528,14 @@ TAB_MAP = {
                              "default_waiting", "default_da", "default_distance", "remark"]),
     "cargos": (models.CargoType, ["name", "default_freight", "default_comm",
                                    "wm_factor", "remark"]),
+    "distances": (models.PortDistance, ["port_a", "port_b", "nm",
+                                        "via", "source", "remark"]),
+}
+
+# 列表排序。默认按 id（新加的在后面），航距表按港口对排 ——
+# 几十上百条记录里找一对港口，按 id 排等于找不到。
+TAB_ORDER = {
+    "distances": lambda m: [m.port_a, m.port_b],
 }
 
 # 反馈 #14.1：按字段类型收敛输入 —— 数值字段收字符串会写进 SQLite 变成
@@ -1537,6 +1545,9 @@ _NUMERIC_FIELDS = {
     "fo_ballast", "fo_laden", "latitude", "longitude", "load_rate",
     "discharge_rate", "default_waiting", "default_da", "default_distance",
     "default_freight", "default_comm", "wm_factor",
+    # 航距。不进这个集合的话会被当字符串存成「文本数字」，
+    # 之后 float() 聚合直接炸
+    "nm",
 }
 
 
@@ -1573,7 +1584,8 @@ def master_page(request: Request, tab: str = "vessels", show_archived: str = "")
     data = {}
     with database.session_scope() as db:
         for t, (model, _fields) in TAB_MAP.items():
-            q = select(model).order_by(model.id)
+            order = TAB_ORDER.get(t)
+            q = select(model).order_by(*(order(model) if order else [model.id]))
             if not show_archived:
                 q = q.where(model.is_archived.is_(False))
             data[t] = list(db.scalars(q))
@@ -1647,8 +1659,35 @@ def master_update(request: Request, tab: str, row_id: int, payload: str = Form(.
         for f in fields:
             if f in vals:
                 setattr(row, f, vals[f])
+        if tab == "distances":
+            # 改了港口名，pair_key 必须跟着走，也不能撞上已有的对
+            err = _sync_distance_pair(db, row, exclude_id=row.id)
+            if err:
+                return JSONResponse({"error": err}, status_code=400)
         _invalidate_master_caches()
     return RedirectResponse(f"/master?tab={tab}", status_code=303)
+
+
+def _sync_distance_pair(db, row: models.PortDistance, exclude_id=None) -> str | None:
+    """航距记录的 pair_key 必须跟着两个港口名重算，并挡住重复对。
+
+    同一对港口只存一条 —— 两条记录各存一个数，界面上就不知道听谁的。
+    返回错误信息，None 表示没问题。
+    """
+    a = (row.port_a or "").strip()
+    b = (row.port_b or "").strip()
+    if not a or not b:
+        return "两个港口名都要填"
+    key = repo.distance_pair_key(a, b)
+    q = select(models.PortDistance).where(models.PortDistance.pair_key == key)
+    if exclude_id is not None:
+        q = q.where(models.PortDistance.id != exclude_id)
+    clash = db.scalar(q)
+    if clash:
+        return (f"「{clash.port_a} → {clash.port_b}」已有记录（{clash.nm:g} nm）。"
+                f"同一对港口只存一条，要改就改那一条。")
+    row.pair_key = key
+    return None
 
 
 @app.post("/master/{tab}/create")
@@ -1674,6 +1713,10 @@ def master_create(request: Request, tab: str, payload: str = Form(...)):
         for f in fields:
             if f in vals:
                 setattr(row, f, vals[f])
+        if tab == "distances":
+            err = _sync_distance_pair(db, row)
+            if err:
+                return JSONResponse({"error": err}, status_code=400)
         db.add(row)
     return RedirectResponse(f"/master?tab={tab}", status_code=303)
 
