@@ -2,10 +2,17 @@
 {% block title %}登录 · 航次报价估算器{% endblock %}
 
 {% block content %}
-<div class="max-w-md mx-auto mt-16">
+{# 背景：巴拿马型散货船 + 流光溢彩的海面。three.js 本地引入，不挂 CDN —
+   这套工具要在船岸离线场景下能用。拿不到 WebGL 时 login-sea.js 会自己
+   撤掉画布，露出下面这层 CSS 渐变兜底，不会留白屏。 #}
+<canvas id="sea" aria-hidden="true"></canvas>
+<div class="sea-fallback" aria-hidden="true"></div>
+
+<div class="relative z-10 max-w-md mx-auto mt-16 px-4">
   <div class="text-center mb-8">
-    <h1 class="text-2xl font-semibold text-gray-900">航次报价估算器</h1>
-    <p class="text-sm text-gray-500 mt-1">散货船航次成本核算与报价</p>
+    {# 标题直接压在海面上，深字会看不见 —— 这一页单独用浅色字 #}
+    <h1 class="text-2xl font-semibold text-white login-title">航次报价估算器</h1>
+    <p class="text-sm mt-1 login-sub">散货船航次成本核算与报价</p>
   </div>
 
   {% if err %}
@@ -53,10 +60,46 @@
     </form>
   </div>
 
-  <p class="text-center text-xs text-gray-400 mt-6">
+  <p class="text-center text-xs mt-6 login-foot">
     首次使用可注册新账号；系统会自动创建管理员账号。
   </p>
+  {# 天色跟着真实北京时间走，标出来才解释得了「为什么是现在这个颜色」 #}
+  <p id="sea-clock" class="text-center text-xs mt-1 login-clock"></p>
 </div>
+
+<style>
+  /* 画布铺满、固定在内容底下 */
+  #sea { position: fixed; inset: 0; z-index: 0; display: block; width: 100%; height: 100%; }
+
+  /* WebGL 不可用时的兜底：同一套海天色，不依赖 JS */
+  .sea-fallback {
+    position: fixed; inset: 0; z-index: -1;
+    background:
+      radial-gradient(120% 70% at 50% 34%, rgba(232,181,99,.20), transparent 62%),
+      linear-gradient(180deg, #0a1f36 0%, #1c3d59 38%, #274a68 46%, #0d3352 52%, #06182c 100%);
+  }
+  /* 画布起来之后就不需要它了，但留着当 WebGL 崩溃时的底 */
+
+  .login-title { text-shadow: 0 1px 12px rgba(3,12,24,.55); }
+  .login-sub { color: #b9c9d8; text-shadow: 0 1px 10px rgba(3,12,24,.5); }
+  .login-foot { color: #93a7ba; text-shadow: 0 1px 8px rgba(3,12,24,.5); }
+  /* 这行字压在地平线上：正午那里是亮的，浅字会看不见。
+     给个深色药丸底，不管后面是天亮还是天黑都读得出来。 */
+  .login-clock {
+    display: inline-block; margin-top: .5rem;
+    padding: .125rem .625rem; border-radius: 999px;
+    background: rgba(3,12,24,.52); color: #cbd8e4;
+    font-size: .6875rem; letter-spacing: .04em;
+  }
+
+  /* 白色卡片浮在海面上：给一点外发光，免得像贴上去的纸 */
+  .card { box-shadow: 0 18px 48px -18px rgba(2,10,22,.62); }
+
+  @media (prefers-reduced-motion: reduce) {
+    /* 动画在 JS 里已停；这里兜住 CSS 侧可能的过渡 */
+    * { transition-duration: .01ms !important; }
+  }
+</style>
 {% endblock %}
 
 {% block scripts %}
@@ -76,4 +119,6 @@ function switchTab(which) {
 }
 {% if err %}switchTab('reg'){% endif %}
 </script>
+{# three.js 与场景都是本地文件，不挂 CDN —— 船岸离线场景要能用 #}
+<script type="module" src="/static/login-sea.js"></script>
 {% endblock %}
