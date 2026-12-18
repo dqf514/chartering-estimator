@@ -615,6 +615,50 @@ def _fit_viewbox(pts: list[dict]) -> str:
     return f"{x0:.0f} {y0:.0f} {w:.0f} {h:.0f}"
 
 
+def _port_coords(db) -> dict:
+    """港口名（小写）→ (纬度, 经度)。只收有坐标的。"""
+    return {
+        p.name.strip().lower(): (p.latitude, p.longitude)
+        for p in db.scalars(select(models.Port))
+        if p.latitude is not None and p.longitude is not None
+    }
+
+
+def _leg_hints(v_orm, coords: dict) -> list[dict]:
+    """每一段挂靠的**直线距离下限**，用来核对手工填的航距。
+
+    只给下限，不给航距 —— 见 app/routing.py 的说明：真实航程要绕海岸与
+    海峡，直线段模型算不对。但下限是可靠的：真实航程只会更长，
+    填进去的数若比直线距离还小，那是物理上不可能的，值得当场指出来。
+    """
+    from app import routing
+
+    def coord(name: str):
+        return coords.get((name or "").strip().lower())
+
+    # 第一段从起始港算起；起始港是 ST 时退回第一个装货港
+    order = list(v_orm.port_calls)
+    prev_name = (v_orm.start_port or "").strip()
+    if not prev_name or prev_name.upper() == "ST":
+        prev_name = next((c.load_port for c in v_orm.cargo_lines if c.load_port), "")
+
+    hints = []
+    for pc in order:
+        a, b = coord(prev_name), coord(pc.name)
+        if a is None or b is None:
+            hints.append(None)
+        else:
+            blocked, frac = routing.leg_blocked(a, b)
+            hints.append({
+                "nm": round(routing.hav_nm(a, b)),
+                "from": prev_name or "—",
+                # 直线本身穿大陆：说明这条腿必须绕，实际航程会明显更长
+                "detour": blocked and frac > 0.3,
+            })
+        prev_name = pc.name or prev_name
+    return hints
+
+
 def _edit_rows(v_orm) -> dict:
     """可编辑表格的初值：取**库里存的原始**值，不取回填后的。
 
@@ -734,6 +778,7 @@ def index(request: Request, voyage_id: str = ""):
         # 可编辑表格的初值必须在会话内取（出了会话就脱离实例）
         edit_rows = _edit_rows(target)
         route = _route_points(target, db)
+        leg_hints = _leg_hints(target, _port_coords(db))
         vessels = list(db.scalars(
             select(models.Vessel)
             .where(models.Vessel.is_archived.is_(False))
@@ -783,6 +828,7 @@ def index(request: Request, voyage_id: str = ""):
             sensitivity=sensitivity,
             edit_rows=edit_rows,
             route=route,
+            leg_hints=leg_hints,
             vessels=vessels,
             ports=ports,
             cargos=cargos,
@@ -910,6 +956,7 @@ def post_quote(
         pyd = repo.voyage_to_pydantic(target, db)
         edit_rows = _edit_rows(target)
         route = _route_points(target, db)
+        leg_hints = _leg_hints(target, _port_coords(db))
         vessels = list(db.scalars(
             select(models.Vessel)
             .where(models.Vessel.is_archived.is_(False))
@@ -999,6 +1046,7 @@ def post_quote(
             sensitivity=sensitivity,
             edit_rows=edit_rows,
             route=route,
+            leg_hints=leg_hints,
             vessels=vessels,
             ports=ports,
             cargos=cargos,

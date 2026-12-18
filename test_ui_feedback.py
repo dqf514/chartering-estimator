@@ -498,6 +498,35 @@ def test_saves_before_recalc_see_fresh_rows():
         db.delete(db.get(models.Voyage, vid))
 
 
+def test_distance_floor():
+    """大圆距离与穿陆判定 —— 只当航距的**下限**用。
+
+    关键点路由试过，不成立（关键点之间的直线段本身就穿陆），
+    所以这里只锁两件可靠的事：距离算得对、穿大陆能认出来。
+    """
+    print("\n[航距下限]")
+    from app import routing
+
+    # 上海→新加坡的**直线**距离约 2,050 nm；实际航行要绕南海，2,900 nm 上下。
+    # 这个差值本身就是「大圆不等于航距」的证据，所以断言锁的是直线值。
+    sh, sg = (31.2, 121.5), (1.3, 103.8)
+    d = routing.hav_nm(sh, sg)
+    check("大圆距离量级合理", 1900 < d < 2250, f"{d:.0f} nm（直线；航行要更长）")
+
+    # 同一点距离为 0，不能崩
+    check("同点距离 0", routing.hav_nm(sh, sh) == 0.0)
+
+    # 跨大陆的直线要认得出来；跨海的不该误报
+    blocked, _ = routing.leg_blocked((6.45, 3.38), (30.40, 32.35))   # 西非→苏伊士
+    check("横穿大陆的直线判为禁行", blocked)
+    ok2, _ = routing.leg_blocked((1.33, 103.70), (-29.85, 31.02))    # 东南亚→南非，走印度洋
+    check("走印度洋的直线不误报", not ok2)
+
+    # 陆地点阵本身抽查几点
+    check("撒哈拉是陆地", routing.is_land(25.0, 15.0))
+    check("太平洋中部是海", not routing.is_land(0.0, -150.0))
+
+
 def main() -> int:
     print("=" * 70)
     print("反馈整改冒烟测试")
@@ -518,6 +547,7 @@ def main() -> int:
         test_numfmt()
         test_recalc_submits()
         test_saves_before_recalc_see_fresh_rows()
+        test_distance_floor()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

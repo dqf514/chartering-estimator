@@ -326,7 +326,7 @@
     <table class="w-full stack-table" id="port-table">
       <thead><tr>
         <th class="th">港口</th><th class="th">类型</th>
-        <th class="th num">航距(nm)</th><th class="th num">装卸率</th>
+        <th class="th num" title="留空时灰字是两点直线距离 —— 那只是下限，真实航程要绕海岸与海峡，只会更长">航距(nm)</th><th class="th num">装卸率</th>
         <th class="th num">等泊天</th><th class="th num">装卸费</th>
         <th class="th num">作业天覆盖</th>
         <th class="th num bg-gray-100" title="引擎算出的生效值">生效海运</th><th class="th num bg-gray-100" title="引擎算出的生效值">生效作业</th>
@@ -336,6 +336,7 @@
       {% for pc in edit_rows.ports %}
         {% set eff = v.port_calls[loop.index0] if loop.index0 < v.port_calls|length else none %}
         {% set lg = res.legs[1 + loop.index0] if (1 + loop.index0) < res.legs|length else none %}
+        {% set hint = leg_hints[loop.index0] if loop.index0 < leg_hints|length else none %}
         <tr data-i="{{ loop.index0 }}">
           <td class="td p-1" data-label="港口">
             <input class="input text-xs py-1" list="dl-ports" style="width:120px"
@@ -349,8 +350,16 @@
             </select>
           </td>
           <td class="td p-1" data-label="航距(nm)">
+            {% if hint %}{% set short = pc.distance_nm and pc.distance_nm < hint.nm %}
+            <input type="number" step="any" class="input text-xs py-1" style="width:72px"
+                   data-f="distance_nm" value="{{ (pc.distance_nm|numfmt) if pc.distance_nm else '' }}"
+                   placeholder="≥{{ hint.nm }}"
+                   {% if short %}title="填的数比{{ hint.from }}到{{ pc.name }}的直线距离还短，物理上走不到"
+                     class="input text-xs py-1 border-red-400 bg-red-50" style="width:72px"{% endif %}>
+            {% else %}
             <input type="number" step="any" class="input text-xs py-1" style="width:72px"
                    data-f="distance_nm" value="{{ (pc.distance_nm|numfmt) if pc.distance_nm else '' }}">
+            {% endif %}
           </td>
           <td class="td p-1" data-label="装卸率">
             <input type="number" step="any" class="input text-xs py-1" style="width:84px"
