@@ -80,6 +80,23 @@
 
   #bottom-nav { display: none; }
 
+  /* ============ 提示区（钉在左栏底部的那块） ============
+     宽屏上它是左栏的一部分，不需要额外样式。窄屏左栏整个隐藏，
+     它被 placeAlerts() 挪到正文顶部 —— 挪过去就得自己像个卡片。 */
+  #alert-slot > #nav-alerts {
+    margin-bottom: .75rem;
+    border: 1px solid rgb(229 231 235); border-radius: 2px; background: #fff;
+  }
+  /* 收起/展开的箭头跟着 aria-expanded 转，不用两套字形 */
+  #alert-toggle .ico { transition: transform .15s ease; }
+  #alert-toggle[aria-expanded="true"] .ico { transform: rotate(90deg); }
+
+  /* 导航收成 60px 窄条时，账号行的用户名被隐藏，只剩一个「退出」按钮。
+     justify-between 会把它推到右边贴边裁掉，改成居中并收窄内边距。 */
+  #left-nav.nav-collapsed .acct-row { justify-content: center; padding-left: .25rem;
+                                       padding-right: .25rem; }
+  #left-nav.nav-collapsed .acct-row .btn-sm { padding-left: .4rem; padding-right: .4rem; }
+
   /* ============ 宽表格摊成卡片 ============
      10 列的内联编辑表在窄屏只能横向拖着填，等于没法用。
      每行摊成一张卡，字段竖排、标签在左 —— 录入才成立。
@@ -145,7 +162,8 @@
 
   /* 打印报价单：隐藏导航/右栏/按钮，只留主区 */
   @media print {
-    #left-nav, #right-panel, header, #modal-overlay, #bottom-nav, #scrim { display: none !important; }
+    #left-nav, #right-panel, header, #modal-overlay, #bottom-nav, #scrim,
+    #nav-alerts { display: none !important; }
     .flex.h-screen { display: block !important; height: auto !important; overflow: visible !important; }
     main { overflow: visible !important; padding: 0 !important; }
     body { background: #fff !important; }
@@ -226,10 +244,6 @@
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v13c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-13"/><path d="M4 12c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5"/></svg>
         <span class="nav-label">主数据</span>
       </a>
-      <a href="/feedback" class="nav-link {% if request.url.path.startswith('/feedback') %}nav-active{% endif %}" title="反馈队列">
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14.5a2.5 2.5 0 0 1-2.5 2.5H7.5L3 21V5.5A2.5 2.5 0 0 1 5.5 3h13A2.5 2.5 0 0 1 21 5.5z"/></svg>
-        <span class="nav-label">反馈队列</span>
-      </a>
       {% if user.is_admin %}
       <a href="/settings" class="nav-link {% if request.url.path.startswith('/settings') %}nav-active{% endif %}" title="设置">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-6M4 11V3M12 21v-9M12 8V3M20 21v-4M20 13V3M1.5 15h5M9.5 8h5M17.5 17h5"/></svg>
@@ -238,13 +252,23 @@
       {% endif %}
     </div>
 
-    <div class="border-t border-gray-200 p-2 shrink-0">
-      {% if sidebar %}
-      <div class="nav-label px-2 py-1.5 text-xs text-gray-400">
-        共享主数据 · 各人计算独立
-      </div>
-      {% endif %}
-      <div class="flex items-center justify-between px-2 py-1.5 gap-2">
+    {# ================= 底部：提示 → 反馈 → 账号（从下往上读） =================
+       原来这里只有一行「共享主数据 · 各人计算独立」的小字 —— 占着位置
+       又没说清任何事，删掉。腾出来的地方给提示区。 #}
+    <div class="border-t border-gray-200 pb-1.5 shrink-0">
+      {# 提示区的挂载点。工作台往这里填（见 quote.html 的 nav_alerts 块），
+         其它页面不填，这里就是空的。 #}
+      <div id="nav-alert-dock"></div>
+      {% block nav_alerts %}{% endblock %}
+
+      <a href="/feedback"
+         class="nav-link mx-2 {% if request.url.path.startswith('/feedback') %}nav-active{% endif %}"
+         title="反馈">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14.5a2.5 2.5 0 0 1-2.5 2.5H7.5L3 21V5.5A2.5 2.5 0 0 1 5.5 3h13A2.5 2.5 0 0 1 21 5.5z"/></svg>
+        <span class="nav-label">反馈</span>
+      </a>
+
+      <div class="acct-row flex items-center justify-between px-2 py-1.5 gap-2">
         <span class="nav-label text-sm text-gray-700 truncate">{{ user.display_name or user.username }}</span>
         <form method="post" action="/logout" class="shrink-0">
           <button class="btn-ghost btn-sm" type="submit">退出</button>
@@ -271,6 +295,11 @@
     </header>
 
     <main class="app-content flex-1 overflow-y-auto p-4">
+      {# 窄屏下整个左栏是 display:none，钉在它底部的提示区会跟着消失。
+         亏损提示在手机上更不能看不见，所以留一个挂载点，
+         由 placeAlerts() 把同一个节点挪过来（见页面底部脚本）。
+         宽屏上这个 div 是空的，不占高度。 #}
+      <div id="alert-slot"></div>
       {% block content %}{% endblock %}
     </main>
   </div>
@@ -478,6 +507,18 @@
 const DESKTOP_MIN = 1280;
 function isWide() { return window.innerWidth >= DESKTOP_MIN; }
 
+/* 提示区只有一个节点，钉在左栏底部。窄屏整个左栏是 display:none，
+   它会跟着消失 —— 而亏损提示在手机上同样不能看不见，所以挪到正文顶部。
+   宽屏上它就待在原处（挂载点就在它前面），搬一次都不会。 */
+function placeAlerts(navShown) {
+  const a = document.getElementById('nav-alerts');
+  if (!a) return;
+  const host = navShown === false
+    ? document.getElementById('alert-slot')
+    : document.getElementById('nav-alert-dock');
+  if (host && a.parentElement !== host) host.appendChild(a);
+}
+
 function applyLayout() {
   const nav = document.getElementById('left-nav');
   const rp = document.getElementById('right-panel');
@@ -487,12 +528,15 @@ function applyLayout() {
   // 否则清掉内联宽度会让它塌成内容宽度
   const navShown = window.innerWidth >= 768;
   if (nav) {
-    const collapsed = localStorage.getItem('ce_nav_collapsed') === '1';
+    const collapsed = navShown && localStorage.getItem('ce_nav_collapsed') === '1';
     nav.style.width = navShown ? (collapsed ? '60px' : '220px') : '';
+    nav.classList.toggle('nav-collapsed', collapsed);
     nav.querySelectorAll('.nav-label').forEach(el => {
-      el.style.display = (navShown && collapsed) ? 'none' : '';
+      el.style.display = collapsed ? 'none' : '';
     });
   }
+
+  placeAlerts(navShown);
 
   if (rp) {
     if (wide) {

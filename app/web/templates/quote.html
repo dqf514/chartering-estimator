@@ -1,6 +1,31 @@
 {% extends "base.html" %}
 {% block title %}工作台 · {{ current.name }}{% endblock %}
 
+{# ===== 提示区：钉在左栏底部 =====
+   以前它是可拖动的浮窗。浮窗压住的是港口表右侧的算出列与操作按钮 ——
+   实测拦掉过对「+ 添加一行」的点击。钉在左下角就不挡任何东西了，
+   于是拖动、位置记忆、「内容变了才重弹」的指纹判断一并删掉：
+   常驻面板没有「弹不弹」这回事，看到就是看到。 #}
+{% block nav_alerts %}
+{% if quote.warnings or (not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim) %}
+<div id="nav-alerts" class="nav-label border-b border-gray-200 px-2 pt-2">
+  <div class="flex items-center justify-between gap-1 pb-1">
+    <span class="text-xs font-semibold text-gray-600 inline-flex items-center gap-1">
+      <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+      提示 <span id="alert-count" class="tabular-nums">0</span>
+    </span>
+    <button type="button" id="alert-toggle" class="btn-bare"
+            aria-expanded="true" aria-controls="alert-body" title="收起或展开提示">
+      <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    </button>
+  </div>
+  <div id="alert-body" class="space-y-1.5 max-h-[38vh] overflow-y-auto pb-2">
+    {% include "_wb_alerts.html" %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
 {% block header_left %}
 {# 顶部只留这一行。编辑已并进本页，「编辑航线」按钮去掉 ——
    留着只会让人以为改这儿要去别的页面。
@@ -171,35 +196,9 @@
 
   </div>{# /左栏 #}
 
-<!-- ===== ② 提示区：可拖动浮窗，不占正文高度 =====
-     关掉就不再自动弹出；重算后告警内容变了（指纹不同）才重新弹出。
-     关掉时右下角留一个计数按钮，随时能叫回来。 -->
-{% if quote.warnings or (not fixes.dedupe_port_da or not fixes.dedupe_cargo_claim) %}
-<div id="alert-panel"
-     class="fixed z-40 w-[22rem] max-w-[calc(100vw-1.5rem)] bg-white border border-gray-300 rounded-sm shadow-lg hidden">
-  <div data-drag class="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-gray-200 bg-gray-50 cursor-move select-none rounded-t-sm">
-    <span class="text-xs font-semibold text-gray-700">提示</span>
-    <div class="flex items-center gap-1">
-      <span class="text-xs text-gray-400 mr-1 hidden sm:inline">按住可拖动</span>
-      <button type="button" id="alert-close" class="btn-bare" aria-label="关闭提示" title="关闭">
-        <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-  </div>
-  <div id="alert-body" class="p-2 space-y-1.5 max-h-[60vh] overflow-y-auto">
-    {% include "_wb_alerts.html" %}
-  </div>
-</div>
+  {# 提示区不在这里 —— 它钉在左栏底部，见文件开头的 nav_alerts 块。 #}
 
-<button type="button" id="alert-badge"
-        class="fixed z-40 hidden items-center gap-1.5 px-2.5 py-1.5 bg-white border border-gray-300 rounded-sm shadow-lg text-xs font-medium text-gray-700 hover:bg-gray-50"
-        title="展开提示">
-  <svg class="ico ico-sm text-amber-500" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
-  提示 <span id="alert-count">0</span>
-</button>
-{% endif %}
-
-<!-- ===== ③ 中部：可直接编辑的数据（改完自动保存、自动重算） =====
+<!-- ===== ② 中部：可直接编辑的数据（改完自动保存、自动重算） =====
      行由 Jinja 渲染，不用 JS 拼 —— 反馈 #2 那个「数字保存全丢」的坑
      正是因为行是 JS 拼的、data-f/data-i 漏了才出现。渲染在服务端，
      这些属性就跟表头在同一个文件里被看见，而且没有 JS 也读得到表。 -->
@@ -712,140 +711,41 @@ function syncExportLink() {
   syncExportLink();
 })();
 
-/* ===== 提示浮窗：可拖动、可关闭、有更新才重弹 =====
-   关掉时把当前告警指纹记进 sessionStorage —— 重算后内容没变就不再自动弹出，
-   变了（多了一条或少了一条）说明有新情况，才重新展开。 */
+/* ===== 提示区：钉在左栏底部 =====
+   只剩两件事：计数跟着自动重算更新，以及可以收起。
+   拖动、位置记忆、「内容变了才重弹」的指纹判断都删了 ——
+   钉住之后它不挡任何东西，也就没有「弹不弹」的问题。 */
 (function () {
-  const panel = document.getElementById('alert-panel');
-  const badge = document.getElementById('alert-badge');
   const body = document.getElementById('alert-body');
-  if (!panel || !body) return;
+  if (!body) return;
+  const btn = document.getElementById('alert-toggle');
+  const K = 'ce_alerts_open';
 
-  const K_SEEN = 'ce_alerts_seen';
-  const K_POS = 'ce_alert_pos';
-
-  /* 指纹按当前内容算，不是一次算死 —— 自动重算会换掉 body 里的内容，
-     算死了就永远拿旧指纹比，「有更新才重弹」这条规则会失效。 */
-  function fingerprint() {
-    return [...body.children]
-      .map(e => e.textContent.replace(/\s+/g, ' ').trim()).join('|');
-  }
-  function count() {
+  function refresh() {
     const c = document.getElementById('alert-count');
-    if (c) c.textContent = body.children.length;
-  }
-  count();
-
-  function place(x, y) {
-    panel.style.left = Math.round(x) + 'px';
-    panel.style.top = Math.round(y) + 'px';
-    panel.style.right = 'auto';
-    badge.style.left = Math.round(x) + 'px';
-    badge.style.top = Math.round(y) + 'px';
-    badge.style.right = 'auto';
-  }
-  /* 浮窗被关掉时 display:none，offsetWidth 是 0 —— 拿它算位置会把浮窗
-     推到屏幕外。给个兜底宽度，别让定位依赖它此刻可见。 */
-  function panelW() { return panel.offsetWidth || Math.min(352, window.innerWidth - 24); }
-  function panelH() { return panel.offsetHeight || 240; }
-  function clamp(x, y) {
-    const w = panelW(), h = panelH();
-    return [Math.min(Math.max(8, x), Math.max(8, window.innerWidth - w - 8)),
-            Math.min(Math.max(8, y), Math.max(8, window.innerHeight - h - 8))];
-  }
-  function defaultPlace() {
-    // 初始贴着右边、垂直居中
-    place(...clamp(window.innerWidth - panelW() - 16,
-                   Math.max(64, (window.innerHeight - panelH()) / 2)));
-  }
-
-  function show() {
-    panel.classList.remove('hidden');
-    badge.classList.add('hidden');
-    badge.classList.remove('flex');
-  }
-  function hide() {
-    panel.classList.add('hidden');
-    badge.classList.remove('hidden');
-    badge.classList.add('flex');
-    sessionStorage.setItem(K_SEEN, fingerprint());
-  }
-
-  /* 内容变了就重新判一次：跟上次关掉时不一样说明有新情况，才重新展开。
-     自动重算换完告警内容后由 workbench.js 调这个。 */
-  function applyAlerts() {
-    count();
-    paintBadge();
-    const seen = sessionStorage.getItem(K_SEEN);
-    if (seen === null) {
-      // 首次进页面**不自动弹出**。浮窗压住的是港口表右侧的算出列和操作
-      // 按钮 —— 实测它拦掉了对「+ 添加一行」的点击。首屏先给一个带颜色的
-      // 徽标，点开才展开；真正的告警内容一个字都不少。
-      hide();
-    } else if (seen === fingerprint()) {
-      hide();
-    } else {
-      // 告警变了才主动弹：新出现的亏损提示必须看得见
-      show();
-    }
-  }
-  window.applyAlerts = applyAlerts;
-
-  /* 徽标跟着最高严重级别走 —— 有亏损就是红的，不能一律灰扑扑 */
-  function paintBadge() {
-    const n = body.children.length;
+    if (!c) return;
+    c.textContent = body.children.length;
+    // 计数跟着最高级别走：有亏损就是红的，不能一律灰扑扑
     const red = [...body.children].some(e => e.className.includes('border-red-400'));
     const amber = !red && [...body.children].some(e => e.className.includes('border-amber-400'));
-    badge.classList.toggle('bg-red-50', red);
-    badge.classList.toggle('border-red-400', red);
-    badge.classList.toggle('text-red-800', red);
-    badge.classList.toggle('bg-amber-50', amber);
-    badge.classList.toggle('border-amber-400', amber);
-    badge.classList.toggle('text-amber-900', amber);
+    c.classList.toggle('text-red-600', red);
+    c.classList.toggle('text-amber-600', amber);
   }
 
-  applyAlerts();
-
-  document.getElementById('alert-close').addEventListener('click', hide);
-  badge.addEventListener('click', () => { sessionStorage.removeItem(K_SEEN); show(); });
-
-  /* 拖拽：用 pointer 事件，鼠标和触摸走同一条路 */
-  const handle = panel.querySelector('[data-drag]');
-  let dx = 0, dy = 0, dragging = false;
-  handle.addEventListener('pointerdown', e => {
-    if (e.target.closest('button')) return;
-    const r = panel.getBoundingClientRect();
-    dx = e.clientX - r.left; dy = e.clientY - r.top;
-    dragging = true;
-    handle.setPointerCapture(e.pointerId);
-  });
-  handle.addEventListener('pointermove', e => {
-    if (!dragging) return;
-    e.preventDefault();
-    const [x, y] = clamp(e.clientX - dx, e.clientY - dy);
-    place(x, y);
-  });
-  handle.addEventListener('pointerup', e => {
-    if (!dragging) return;
-    dragging = false;
-    handle.releasePointerCapture(e.pointerId);
-    localStorage.setItem(K_POS, JSON.stringify(
-      {l: parseFloat(panel.style.left), t: parseFloat(panel.style.top)}));
-  });
-
-  /* 位置记住，但窗口缩小到放不下时回到默认位 */
-  const saved = JSON.parse(localStorage.getItem(K_POS) || 'null');
-  if (saved && saved.l + panelW() < window.innerWidth
-             && saved.t + panelH() < window.innerHeight) {
-    place(...clamp(saved.l, saved.t));
-  } else {
-    defaultPlace();
+  function setOpen(open) {
+    body.classList.toggle('hidden', !open);
+    if (btn) btn.setAttribute('aria-expanded', String(open));
+    localStorage.setItem(K, open ? '1' : '0');
   }
 
-  window.addEventListener('resize', () => {
-    const [x, y] = clamp(parseFloat(panel.style.left) || 0, parseFloat(panel.style.top) || 0);
-    place(x, y);
-  });
+  // 自动重算换完告警内容后由 workbench.js 调这个
+  window.applyAlerts = refresh;
+
+  refresh();
+  setOpen(localStorage.getItem(K) !== '0');   // 默认展开
+  if (btn) {
+    btn.addEventListener('click', () => setOpen(body.classList.contains('hidden')));
+  }
 })();
 
 function toggleIntel(btn) {

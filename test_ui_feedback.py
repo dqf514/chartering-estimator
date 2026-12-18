@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 from sqlalchemy import select
 import shutil
 import sys
@@ -361,16 +362,74 @@ def test_numeric_save_roundtrip():
 
 
 def test_template_markers():
-    """反馈 #2 的静态断言：numCell 必须带 data-f/data-i。"""
+    """反馈 #2 的静态断言：新增的行不能漏字段。
+
+    行早就不由 JS 拼字符串了（那正是当年「数字保存全丢」的根因），
+    改成从服务端给的 <template> 克隆。所以这里盯的是样板行本身：
+    data-f 少一个，那个字段就永远存不进去，而且不报错。
+
+    断言必须跟着代码搬家 —— 原来它读的是 voyage_edit.html，
+    那个页面已经不承载编辑了，盯着它等于什么都没盯。
+    """
     print("\n[模板静态检查]")
-    tpl = (ROOT / "app" / "web" / "templates" / "voyage_edit.html").read_text(
-        encoding="utf-8"
-    )
-    check("numCell 输出 data-f", 'data-f="${field}"' in tpl)
-    check("numCell 输出 data-i", 'data-i="${index}"' in tpl)
-    check("保存含 liner_in/liner_out",
-          "'liner_in','liner_out'" in tpl)
-    check("保存含 workg_override", "workg_override" in tpl)
+    tpl = (ROOT / "app" / "web" / "templates" / "quote.html").read_text(encoding="utf-8")
+
+    NEED = {
+        "tpl-cargo": ["cargo", "mt", "rt", "freight", "liner_in", "liner_out",
+                      "comm", "load_port", "disch_port"],
+        "tpl-port": ["name", "kind", "distance_nm", "ld_rate", "waiting",
+                     "port_da", "workg_override", "draft_correction"],
+    }
+    for tid, fields in NEED.items():
+        m = re.search(r'<template id="%s">(.*?)</template>' % tid, tpl, re.S)
+        check(f"{tid} 样板存在", m is not None)
+        if not m:
+            continue
+        body = m.group(1)
+        missing = [f for f in fields if f'data-f="{f}"' not in body]
+        check(f"{tid} 字段齐全", not missing, f"缺 {missing}")
+    # 行号不在样板里写死：克隆/增删移之后由 renumber() 重排。
+    # data-i 错位的话，引擎算出的海运/作业/等泊天会串到别的港口行上。
+    check("样板行由 renumber 补 data-i",
+          "dataset.i = i" in (ROOT / "app" / "web" / "static" / "workbench.js").read_text(
+              encoding="utf-8"))
+    # 吃水修正不显示，但漏传会变 0，航速跟着变，报价更便宜且不报错
+    check("吃水修正默认 0.5", 'data-f="draft_correction" value="0.5"' in tpl)
+
+
+def test_alerts_docked():
+    """提示区钉在左栏底部，不再是可拖动的浮窗。
+
+    钉住之前它是 fixed 浮层，实测拦掉过对「+ 添加一行」的点击。
+    这里锁两件事：浮窗那套东西确实清干净了；以及窄屏左栏整个隐藏时，
+    提示区有地方可去（#alert-slot）—— 亏损提示在手机上也不能看不见。
+    """
+    print("\n[提示区停靠]")
+    tdir = ROOT / "app" / "web" / "templates"
+    quote = (tdir / "quote.html").read_text(encoding="utf-8")
+    base = (tdir / "base.html").read_text(encoding="utf-8")
+
+    for dead in ("alert-panel", "alert-badge", "alert-close", "data-drag",
+                 "ce_alert_pos", "ce_alerts_seen", "按住可拖动"):
+        check(f"浮窗残留已清除：{dead}", dead not in quote)
+
+    check("提示区挂在 base 的 nav_alerts 块里", "{% block nav_alerts %}" in base)
+    check("工作台填了这个块", "{% block nav_alerts %}" in quote)
+    check("窄屏有落点 alert-slot", 'id="alert-slot"' in base)
+    check("宽屏有挂载点 nav-alert-dock", 'id="nav-alert-dock"' in base)
+    check("告警片段只 include 一次", quote.count('_wb_alerts.html"') == 1)
+    # 自动重算靠这两个 id 回填，改了名就对不上
+    check("alert-body / alert-count 仍在",
+          'id="alert-body"' in quote and 'id="alert-count"' in quote)
+    check("workbench.js 回填的是同两个 id",
+          "alert-body" in (ROOT / "app" / "web" / "static" / "workbench.js").read_text(
+              encoding="utf-8"))
+
+    # 底部顺序：提示 → 反馈 → 账号（从下往上读）
+    foot = base[base.index('id="nav-alert-dock"'):]
+    check("反馈在账号行之前", foot.index("nav_alerts") < foot.index('href="/feedback"')
+          < foot.index("acct-row"))
+    check("反馈就叫「反馈」", "反馈队列" not in base)
 
 
 def test_quote_export():
@@ -652,6 +711,7 @@ def main() -> int:
         test_master_type_coercion()
         test_numeric_save_roundtrip()
         test_template_markers()
+        test_alerts_docked()
         test_quote_export()
         test_per_day_equivalent()
         test_numfmt()
