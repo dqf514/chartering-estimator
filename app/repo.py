@@ -482,18 +482,35 @@ def remember_distances(db: Session, legs: list[dict], *, source: str) -> int:
 
     返回新增条数。
     """
-    added = 0
+    # 同一次调用里可能重复出现同一对港口（正反方向也算同一对，
+    # 比如航线货源顺序与挂靠顺序不一致时）。SessionLocal 关了 autoflush，
+    # 循环里的 SELECT 看不到刚 add 的行，不自己记住就会撞 UNIQUE 约束。
+    candidates: list[tuple[str, str, str, float]] = []
     for leg in legs:
         a, b = leg.get("from", ""), leg.get("to", "")
         nm = leg.get("nm") or 0
         if not a or not b or nm <= 0:
             continue
-        key = distance_pair_key(a, b)
-        if db.scalar(select(models.PortDistance).where(models.PortDistance.pair_key == key)):
+        candidates.append((
+            distance_pair_key(a, b), a.strip(), b.strip(), float(nm),
+        ))
+    if not candidates:
+        return 0
+
+    keys = {c[0] for c in candidates}
+    seen = set(db.scalars(
+        select(models.PortDistance.pair_key).where(
+            models.PortDistance.pair_key.in_(keys)
+        )
+    ))
+    added = 0
+    for key, a, b, nm in candidates:
+        if key in seen:
             continue
+        seen.add(key)
         db.add(models.PortDistance(
-            pair_key=key, port_a=a.strip(), port_b=b.strip(),
-            nm=float(nm), source=source,
+            pair_key=key, port_a=a, port_b=b,
+            nm=nm, source=source,
         ))
         added += 1
     if added:

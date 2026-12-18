@@ -504,7 +504,10 @@ def _apply_voyage_payload(db, v: models.Voyage, data: dict, *,
         legs = []
         prev = (v.start_port or "").strip()
         if not prev or prev.upper() == "ST":
-            prev = next((c.load_port for c in v.cargo_lines if c.load_port), "")
+            # ST 不是真实港口，第一段没有可配对的起点。
+            # 不能拿货源行的第一个装港来凑：货源顺序与挂靠顺序不一定一致，
+            # 会拼出一个方向相反的假港口对（如 caofeidian→qinhuangdao）。
+            prev = ""
         for pc in v.port_calls:
             nm = pc.distance_nm or 0
             # 两端都已经是主数据里的港口才收 —— 否则「Sin」打到一半
@@ -517,10 +520,13 @@ def _apply_voyage_payload(db, v: models.Voyage, data: dict, *,
                     and pc.name.strip().lower() in known_ports):
                 legs.append({"from": prev, "to": pc.name, "nm": nm})
             prev = pc.name or prev
-        repo.remember_distances(
-            db, legs,
-            source=f"航线「{v.name}」{_dt.now().strftime('%Y-%m')}",
-        )
+        # 放在 SAVEPOINT 里：即使攒航距失败，也不能把外层事务（刚保存的航线）
+        # 一起标记成待回滚，否则后面的 v.rev 读取会抛 PendingRollbackError 500。
+        with db.begin_nested():
+            repo.remember_distances(
+                db, legs,
+                source=f"航线「{v.name}」{_dt.now().strftime('%Y-%m')}",
+            )
     except Exception:  # noqa: BLE001
         # 攒数据失败不该连累保存本身
         pass
@@ -690,7 +696,9 @@ def _leg_hints(v_orm, coords: dict, db) -> list[dict]:
     order = list(v_orm.port_calls)
     prev_name = (v_orm.start_port or "").strip()
     if not prev_name or prev_name.upper() == "ST":
-        prev_name = next((c.load_port for c in v_orm.cargo_lines if c.load_port), "")
+        # 同 _apply_voyage_payload：ST 不算真实港口，第一段没有港口对，
+        # 不能拿货源行装港来凑（顺序不一致时会造出反向的假航段）。
+        prev_name = ""
 
     # 先把这一段段要查的港口对凑齐，一次查完
     names = [prev_name] + [(pc.name or "") for pc in order]
