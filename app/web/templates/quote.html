@@ -68,10 +68,11 @@
 <input type="hidden" name="voyage_id" value="{{ current.id }}">
 <input type="hidden" name="with_intel" id="with-intel" value="1">
 
-<div class="grid grid-cols-1 xl:grid-cols-[15rem_minmax(0,1fr)_19rem] gap-3 items-start">
+<div class="pane-grid grid grid-cols-1 xl:grid-cols-[15rem_minmax(0,1fr)_19rem] gap-3">
 
-  {# ================= 左栏：输入 ================= #}
-  <div class="space-y-3 xl:sticky xl:top-14">
+  {# ================= 左栏：输入 =================
+     .pane = 顶栏下沿钉住、自己滚自己的窗格（样式见 base.html 的 body.panes） #}
+  <div class="pane space-y-3">
   {% set ps = (param_state if param_state else {}) %}
 
   <div class="card">
@@ -203,7 +204,7 @@
      正是因为行是 JS 拼的、data-f/data-i 漏了才出现。渲染在服务端，
      这些属性就跟表头在同一个文件里被看见，而且没有 JS 也读得到表。 -->
   {# ================= 中栏：航线图 + 可直接编辑的数据 ================= #}
-  <div class="space-y-3 min-w-0">
+  <div class="pane space-y-3 min-w-0">
 
   {# ---- 航线图：港口位置与挂靠顺序 ----
      底图是离线生成的 world.svg（Natural Earth 陆地，等距圆柱投影）。
@@ -421,7 +422,7 @@
   {# ================= 右栏：算账 =================
      #wb-results 里是 _wb_results.html —— 首屏与自动重算共用同一份渲染，
      数字格式化只有 Jinja 一套 #}
-  <div class="space-y-3 xl:sticky xl:top-14 min-w-0">
+  <div class="pane space-y-3 min-w-0">
   <div id="wb-results">
     {% include "_wb_results.html" %}
   </div>

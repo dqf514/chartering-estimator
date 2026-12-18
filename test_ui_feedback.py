@@ -696,6 +696,35 @@ def test_distance_memory():
             db.delete(uu)
 
 
+def test_workbench_panes():
+    """工作台三栏各自滚，不跟着整页走。
+
+    整页一起滚时，中间那张宽表往下翻会把左右两栏顶出视野 ——
+    左边刚填的口径开关、右边刚看到的 TCE 都没了，改一个数要重新找一遍。
+    三栏必须都挂 .pane（顶栏下沿钉住、自己滚）；少了哪一栏，
+    那一栏就退回整页滚动，而页面上看不出任何异常。
+    """
+    print("\n[工作台窗格]")
+    tdir = ROOT / "app" / "web" / "templates"
+    quote = (tdir / "quote.html").read_text(encoding="utf-8")
+    base = (tdir / "base.html").read_text(encoding="utf-8")
+
+    grid = re.search(r'<div class="([^"]*pane-grid[^"]*)"', quote)
+    check("三栏网格挂了 pane-grid", grid is not None)
+    if grid:
+        # items-start 会让各栏按内容高度排，撑不满也就滚不起来
+        check("网格没留 items-start", "items-start" not in grid.group(1))
+    check("三栏都在", len(re.findall(r'class="pane[ "]', quote)) == 3,
+          str(len(re.findall(r'class="pane[ "]', quote))))
+    check("不再用 sticky 凑固定", "xl:sticky" not in quote)
+    # 高度要从 main 一路传到窗格，中间断一环百分比高度就塌成 auto
+    for sel in ("main.app-content > form", ".pane-grid", ".pane"):
+        check(f"高度链上有 {sel}", sel in base)
+    check("body 有 panes 开关", "panes" in base and "{% if current is defined and current %}panes" in base)
+    # 打印必须整张连着排，不能被切成窗格
+    check("窗格样式只限 screen", "@media screen and (min-width: 1280px)" in base)
+
+
 def main() -> int:
     print("=" * 70)
     print("反馈整改冒烟测试")
@@ -712,6 +741,7 @@ def main() -> int:
         test_numeric_save_roundtrip()
         test_template_markers()
         test_alerts_docked()
+        test_workbench_panes()
         test_quote_export()
         test_per_day_equivalent()
         test_numfmt()

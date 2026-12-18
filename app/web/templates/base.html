@@ -80,6 +80,25 @@
 
   #bottom-nav { display: none; }
 
+  /* ============ 工作台：三栏各自滚，页面本身不滚 ============
+     整页一起滚的时候，中间那张宽表往下翻，左右两栏跟着往上走 ——
+     左边刚填的口径开关、右边刚看到的 TCE 都出了视野，改一个数得重新找一遍。
+     桌面软件是三个独立窗格，这里照做：三栏都钉在顶栏下沿，各自滚自己的。
+
+     阈值跟三栏布局同一个断点（1280px）；再窄就是单列，整页滚才对。
+     限定 screen：打印时纸张宽度未必到 1280，而报价单必须整张连着排，
+     不能被切成分窗格。 */
+  @media screen and (min-width: 1280px) {
+    body.panes main.app-content { overflow: hidden; }
+    /* 高度要一路传下去：main → form → 网格 → 窗格。
+       哪一环是 auto，后面的百分比高度就全塌掉。 */
+    body.panes main.app-content > form { height: 100%; min-height: 0; }
+    body.panes .pane-grid { height: 100%; min-height: 0; }
+    body.panes .pane { overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
+    /* 滚动条别压在卡片边框上 */
+    body.panes .pane { padding-right: 3px; }
+  }
+
   /* ============ 提示区（钉在左栏底部的那块） ============
      宽屏上它是左栏的一部分，不需要额外样式。窄屏左栏整个隐藏，
      它被 placeAlerts() 挪到正文顶部 —— 挪过去就得自己像个卡片。 */
@@ -206,8 +225,10 @@
 </head>
 {# 画布压深一档，白色面板才读得出是「窗口」而不是网页色块。
    data-voyage-id / data-voyage-rev 给工作台的自动保存用
-   （静态 JS 里不放模板语法）；rev 是乐观锁版本号 #}
-<body class="bg-gray-100 text-gray-800"
+   （静态 JS 里不放模板语法）；rev 是乐观锁版本号。
+   panes 类只在工作台出现（current 只有 / 与 /quote 会带），
+   它让三栏各自滚动，见样式里 body.panes 那段 #}
+<body class="bg-gray-100 text-gray-800 {% if current is defined and current %}panes{% endif %}"
       {% if current is defined and current %}
       data-voyage-id="{{ current.id }}"
       data-voyage-rev="{{ current.rev or 0 }}"
